@@ -1,16 +1,16 @@
 {
-  "id": "/",
+  "id": "./",
   "name": "OpenGolf Shot Tracer",
   "short_name": "OpenGolf",
   "description": "Trace a golf ball from a video or live camera, directly on your device.",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#f2f4ee",
   "theme_color": "#0f271e",
   "categories": ["sports", "health"],
   "icons": [
-    { "src": "/icons/golf-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/icons/golf-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+    { "src": "./icons/golf-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "./icons/golf-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
   ]
 }

@@ -25,25 +25,29 @@ def _sw_paths() -> list[str]:
 class ShotTracerTests(unittest.TestCase):
     def test_pwa_assets_and_no_review_links(self) -> None:
         manifest = json.loads((STATIC / "manifest.webmanifest").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["start_url"], "/")
+        self.assertEqual(manifest["id"], "./")
+        self.assertEqual(manifest["start_url"], "./")
+        self.assertEqual(manifest["scope"], "./")
         self.assertEqual(manifest["display"], "standalone")
         for icon in manifest["icons"]:
-            self.assertTrue(icon["src"].startswith("/icons/"), icon["src"])
-            img = cv2.imread(str(STATIC / icon["src"].lstrip("/")))
+            self.assertTrue(icon["src"].startswith("./icons/"), icon["src"])
+            img = cv2.imread(str(STATIC / icon["src"].removeprefix("./")))
             self.assertIsNotNone(img, icon["src"])
             self.assertEqual(icon["sizes"], f"{img.shape[1]}x{img.shape[0]}")
 
         paths = _sw_paths()
         for path in paths:
-            target = STATIC / ("index.html" if path == "/" else path.lstrip("/"))
+            self.assertTrue(path.startswith("./"), path)
+            target = STATIC / ("index.html" if path == "./" else path.removeprefix("./"))
             self.assertTrue(target.is_file(), f"missing precached asset: {path}")
-        for required in ("/", "/js/tracer.js", "/js/shotTracker.js", "/js/lumaGrabber.js", "/js/mp4Demux.js", "/js/webcodecsTracer.js", "/js/traceWorker.js", "/js/pwa.js", "/css/tracer.css", "/assets/sample-tee-bg.jpg"):
+        for required in ("./", "./js/tracer.js", "./js/shotTracker.js", "./js/lumaGrabber.js", "./js/mp4Demux.js", "./js/webcodecsTracer.js", "./js/traceWorker.js", "./js/pwa.js", "./css/tracer.css", "./assets/sample-tee-bg.jpg"):
             self.assertIn(required, paths)
 
+        root_rel = ("/review", "/static/", '"/css/', '"/js/', '"/icons/', '"/assets/', '"/manifest.webmanifest"', '"/sw.js"', '"/api/')
         for rel in ("index.html", "css/tracer.css", "js/tracer.js", "js/lumaGrabber.js", "js/traceWorker.js", "js/pwa.js", "manifest.webmanifest", "sw.js"):
             body = (STATIC / rel).read_text(encoding="utf-8")
-            self.assertNotIn("/review", body, rel)
-            self.assertNotIn("/static/", body, rel)
+            for forbidden in root_rel:
+                self.assertNotIn(forbidden, body, f"{rel} contains {forbidden}")
 
     def test_app_routes_and_trace_validation(self) -> None:
         client = TestClient(app)
@@ -63,8 +67,9 @@ class ShotTracerTests(unittest.TestCase):
 
         # Every precached URL must return 200 without redirect (sw.js uses redirect: "error").
         for path in _sw_paths():
-            resp = client.get(path, follow_redirects=False)
-            self.assertEqual(resp.status_code, 200, path)
+            url = "/" + path.removeprefix("./")
+            resp = client.get(url, follow_redirects=False)
+            self.assertEqual(resp.status_code, 200, url)
 
         self.assertEqual(client.post("/api/trace", files={"video": ("e.mp4", b"", "video/mp4")}).status_code, 400)
         self.assertEqual(client.post("/api/trace", files={"video": ("bad.mp4", b"not-a-video", "video/mp4")}).status_code, 422)

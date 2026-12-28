@@ -37,9 +37,9 @@ Chrome on Android requires a secure context (`HTTPS` or `http://localhost`) to i
 4. In Chrome on your phone, open `http://localhost:8012` and tap **Install OpenGolf** (or `⋮` → **Add to home screen** → **Install**).
 5. Unplug USB-C and launch **OpenGolf** from your home screen. To pull future updates, plug back in, run `adb reverse tcp:8012 tcp:8012`, reload once, and reopen the app.
 
-### Option 2: Deploy `static/` to any HTTPS host
+### Option 2: Deploy `static/` to any HTTPS host (including GitHub Pages)
 
-Publish the `static/` directory directly to Cloudflare Pages, Vercel, or Netlify, open the HTTPS URL on your phone, and install it to your home screen. (For iPhone/iPad, use Safari → Share → Add to Home Screen.)
+All paths under `static/` are relative, so it deploys cleanly at either a root domain (Cloudflare Pages, Vercel, Netlify) or a subpath (such as GitHub Pages at `https://<user>.github.io/opengolf/`). A GitHub Actions workflow (`.github/workflows/pages.yml`) is included: enable **Settings → Pages → Source: GitHub Actions** and push to `main`. (For iPhone/iPad, use Safari → Share → Add to Home Screen.)
 
 ## Tests & benchmarks
 

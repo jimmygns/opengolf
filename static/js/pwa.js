@@ -60,7 +60,7 @@ new MutationObserver(renderInstall).observe(document.documentElement, { attribut
 renderInstall();
 
 if (window.isSecureContext && "serviceWorker" in navigator) {
-  navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch((error) => {
+  navigator.serviceWorker.register(new URL("../sw.js", import.meta.url), { updateViaCache: "none" }).catch((error) => {
     console.warn("OpenGolf offline shell unavailable", error);
   });
 }

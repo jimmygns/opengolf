@@ -2,6 +2,7 @@ import { createGlLumaGrabber } from "./lumaGrabber.js";
 import { ShotTracker, projectTrajectory } from "./shotTracker.js";
 import { traceWithWebCodecs } from "./webcodecsTracer.js";
 
+const APP_BASE = new URL("../", import.meta.url);
 const LIVE_MIN_INTERVAL = 0.026; // Cap live camera tracking to ~30 fps with jitter headroom.
 let sharedWorker = undefined;
 let workerFileId = 1;
@@ -13,7 +14,7 @@ function getWorker() {
   if (sharedWorker !== undefined) return sharedWorker;
   if (typeof Worker !== "function") return (sharedWorker = null);
   try {
-    const w = new Worker("/js/traceWorker.js", { type: "module" });
+    const w = new Worker(new URL("./traceWorker.js", import.meta.url), { type: "module" });
     w.onmessage = ({ data }) => {
       if (!data) return;
       if (data.type === "liveState") {
@@ -765,10 +766,32 @@ async function playFile(s) {
   }
 }
 
+async function hasServerBackend(signal) {
+  if (navigator.onLine === false) return false;
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  const timer = setTimeout(onAbort, 1500);
+  signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    const response = await fetch(new URL("api/health", APP_BASE), {
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!response.ok) return false;
+    const data = await response.json();
+    return Boolean(data?.ok);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
+  }
+}
+
 async function traceOnServer(file, signal) {
   const body = new FormData();
   body.append("video", file, file.name || "swing.mp4");
-  const response = await fetch("/api/trace", { method: "POST", body, signal });
+  const response = await fetch(new URL("api/trace", APP_BASE), { method: "POST", body, signal });
   if (response.ok) return { ok: true, data: await response.json() };
   let detail = "";
   try { detail = (await response.json()).detail || ""; } catch { /* Non-JSON error */ }
@@ -837,6 +860,11 @@ async function traceFileExact(s, file) {
     if (error.name === "AbortError") return { aborted: true };
   }
   // 2. Optional server fallback for unsupported containers/codecs (e.g. WebM).
+  // Probe api/health first so static deployments never POST video bytes.
+  if (session !== s || signal.aborted) return { aborted: true };
+  if (!(await hasServerBackend(signal))) {
+    return signal.aborted ? { aborted: true } : { ok: false, offline: true };
+  }
   if (session !== s || signal.aborted) return { aborted: true };
   s.analyzingMode = "server";
   s.progress = 0;
@@ -994,7 +1022,7 @@ $("home").onclick = (event) => {
   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
   closeSession();
-  if (location.pathname !== "/") history.replaceState(null, "", "/");
+  if (location.pathname !== APP_BASE.pathname) history.replaceState(null, "", APP_BASE.pathname);
 };
 $("close").onclick = () => closeSession();
 $("play").onclick = $("screen").onclick = togglePlayback;
