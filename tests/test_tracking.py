@@ -1,0 +1,179 @@
+"""Local regression checks for the standalone Shot Tracer PWA. No private media required."""
+from __future__ import annotations
+
+import json
+import math
+import unittest
+from pathlib import Path
+
+import cv2
+from fastapi.testclient import TestClient
+from py_mini_racer import MiniRacer
+
+from app import app
+from tests import benchmark_tracer as bt
+
+ROOT = Path(__file__).resolve().parents[1]
+STATIC = ROOT / "static"
+
+
+def _sw_paths() -> list[str]:
+    shell = (STATIC / "sw.js").read_text(encoding="utf-8").split("new Set([", 1)[1].split("]);", 1)[0]
+    return json.loads("[" + shell.strip().rstrip(",") + "]")
+
+
+class ShotTracerTests(unittest.TestCase):
+    def test_pwa_assets_and_no_review_links(self) -> None:
+        manifest = json.loads((STATIC / "manifest.webmanifest").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["start_url"], "/")
+        self.assertEqual(manifest["display"], "standalone")
+        for icon in manifest["icons"]:
+            self.assertTrue(icon["src"].startswith("/icons/"), icon["src"])
+            img = cv2.imread(str(STATIC / icon["src"].lstrip("/")))
+            self.assertIsNotNone(img, icon["src"])
+            self.assertEqual(icon["sizes"], f"{img.shape[1]}x{img.shape[0]}")
+
+        paths = _sw_paths()
+        for path in paths:
+            target = STATIC / ("index.html" if path == "/" else path.lstrip("/"))
+            self.assertTrue(target.is_file(), f"missing precached asset: {path}")
+        for required in ("/", "/js/tracer.js", "/js/shotTracker.js", "/js/lumaGrabber.js", "/js/mp4Demux.js", "/js/webcodecsTracer.js", "/js/traceWorker.js", "/js/pwa.js", "/css/tracer.css", "/assets/sample-tee-bg.jpg"):
+            self.assertIn(required, paths)
+
+        for rel in ("index.html", "css/tracer.css", "js/tracer.js", "js/lumaGrabber.js", "js/traceWorker.js", "js/pwa.js", "manifest.webmanifest", "sw.js"):
+            body = (STATIC / rel).read_text(encoding="utf-8")
+            self.assertNotIn("/review", body, rel)
+            self.assertNotIn("/static/", body, rel)
+
+    def test_app_routes_and_trace_validation(self) -> None:
+        client = TestClient(app)
+        root = client.get("/")
+        self.assertEqual(root.status_code, 200)
+        self.assertIn("Shot Tracer", root.text)
+        self.assertNotIn("/review", root.text)
+
+        self.assertEqual(client.get("/tracer").status_code, 200)
+        self.assertEqual(client.get("/review").status_code, 404)
+        self.assertEqual(client.get("/api/health").json()["ok"], True)
+
+        sw = client.get("/sw.js")
+        self.assertEqual(sw.status_code, 200)
+        self.assertEqual(sw.headers.get("service-worker-allowed"), "/")
+        self.assertIn("no-cache", sw.headers.get("cache-control", ""))
+
+        # Every precached URL must return 200 without redirect (sw.js uses redirect: "error").
+        for path in _sw_paths():
+            resp = client.get(path, follow_redirects=False)
+            self.assertEqual(resp.status_code, 200, path)
+
+        self.assertEqual(client.post("/api/trace", files={"video": ("e.mp4", b"", "video/mp4")}).status_code, 400)
+        self.assertEqual(client.post("/api/trace", files={"video": ("bad.mp4", b"not-a-video", "video/mp4")}).status_code, 422)
+
+    def test_shot_tracker_synthetic_suite(self) -> None:
+        source = (STATIC / "js/shotTracker.js").read_text(encoding="utf-8").replace("export ", "")
+        with MiniRacer() as js:
+            js.eval(source)
+            for clip in bt.corpus(83):
+                with self.subTest(clip=clip.name):
+                    res = bt.replay(js, clip, {})
+                    cost, msg = bt.score(clip, res)
+                    self.assertLess(cost, 50, f"{clip.name}: {msg} (cost={cost})")
+
+    def test_project_trajectory_contracts(self) -> None:
+        source = (STATIC / "js/shotTracker.js").read_text(encoding="utf-8").replace("export ", "")
+        with MiniRacer() as js:
+            js.eval(source)
+            self.assertEqual(js.eval("JSON.stringify(projectTrajectory([], null, 432, 768))"), "[]")
+            self.assertEqual(
+                js.eval("JSON.stringify(projectTrajectory([{t:0,x:.5,y:.8},{t:.1,x:.5,y:.6},{t:.2,x:.5,y:.4}], null, 432, 768))"),
+                "[]",
+            )
+            self.assertEqual(
+                js.eval("JSON.stringify(projectTrajectory([{t:0,x:NaN,y:.8},{t:.1,x:.5,y:.6},{t:.2,x:.5,y:.4},{t:.3,x:.5,y:.3}], null, 432, 768))"),
+                "[]",
+            )
+            pts = [
+                {
+                    "t": i * 0.05,
+                    "x": 0.65 - (1.4 * i * 0.05) / (1 + 0.6 * i),
+                    "y": 0.78 - (6.2 * i * 0.05) / (1 + 0.6 * i),
+                }
+                for i in range(18)
+            ]
+            for w, h in ((432, 768), (768, 432)):
+                tail = json.loads(js.eval(f"JSON.stringify(projectTrajectory({json.dumps(pts)}, null, {w}, {h}))"))
+                self.assertGreater(len(tail), 5)
+                self.assertAlmostEqual(tail[0]["x"], pts[-1]["x"], places=6)
+                self.assertAlmostEqual(tail[0]["y"], pts[-1]["y"], places=6)
+                for i, p in enumerate(tail):
+                    self.assertTrue(math.isfinite(p["t"]) and math.isfinite(p["x"]) and math.isfinite(p["y"]))
+                    if i > 0:
+                        self.assertGreater(p["t"], tail[i - 1]["t"])
+
+            # Short-flight continuation allows 2+ points only when model.shortFlight is truthy.
+            self.assertEqual(
+                js.eval("JSON.stringify(projectTrajectory([{t:0,x:.5,y:.8},{t:.1,x:.5,y:.6},{t:.2,x:.5,y:.4}], {}, 432, 768))"),
+                "[]",
+            )
+            self.assertEqual(
+                js.eval("JSON.stringify(projectTrajectory([{t:0,x:.5,y:.8},{t:.03,x:NaN,y:.65}], {shortFlight:true,vx:0,vy:-2000,k:10}, 432, 768))"),
+                "[]",
+            )
+            stail = json.loads(js.eval(
+                "JSON.stringify(projectTrajectory([{t:1.0,x:.58,y:.77},{t:1.033,x:.58,y:.64}], {shortFlight:true,vx:10,vy:-2400,k:10}, 432, 768))"
+            ))
+            self.assertGreater(len(stail), 4)
+            self.assertAlmostEqual(stail[0]["t"], 1.033, places=6)
+            self.assertAlmostEqual(stail[0]["y"], 0.64, places=6)
+            self.assertLess(stail[-1]["y"], stail[0]["y"])
+            for i, p in enumerate(stail):
+                self.assertTrue(math.isfinite(p["t"]) and math.isfinite(p["x"]) and math.isfinite(p["y"]))
+                if i > 0:
+                    self.assertGreater(p["t"], stail[i - 1]["t"])
+
+    def test_shot_tracker_reset_matches_fresh(self) -> None:
+        source = (STATIC / "js/shotTracker.js").read_text(encoding="utf-8").replace("export ", "")
+        clip = bt.scene(83, 60)
+        h, w = clip.frames.shape[1:]
+        with MiniRacer() as js:
+            js.eval(source)
+            px = js.eval(f"const _tr = new ShotTracker({w}, {h}), _fr = new Uint8Array({w * h}); _fr")
+            for f, t in zip(clip.frames, clip.times):
+                px[:] = f.reshape(-1)
+                js.eval(f"_tr.push(_fr, {float(t)})")
+            js.eval("_tr.flush()")
+            first = js.eval("JSON.stringify({phase:_tr.phase, points:_tr.points, model:_tr.model})")
+            js.eval("_tr.reset()")
+            for f, t in zip(clip.frames, clip.times):
+                px[:] = f.reshape(-1)
+                js.eval(f"_tr.push(_fr, {float(t)})")
+            js.eval("_tr.flush()")
+            second = js.eval("JSON.stringify({phase:_tr.phase, points:_tr.points, model:_tr.model})")
+            self.assertEqual(first, second)
+
+    def test_cpu_area_downsampler_matches_opencv(self) -> None:
+        import numpy as np
+        source = (STATIC / "js/lumaGrabber.js").read_text(encoding="utf-8")
+        fn_src = source[source.index("function buildAreaAxis"):].replace("export ", "")
+        rng = np.random.default_rng(7)
+        img = rng.integers(0, 256, (180, 320), dtype=np.uint8)
+        cv2.circle(img, (210, 120), 6, 250, -1)
+        rot_map = {0: None, 90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
+        with MiniRacer() as js:
+            js.eval(fn_src + "\nconst _lut = new Uint8Array(256); for (let i=0;i<256;i++) _lut[i]=i;")
+            src_px = js.eval(f"const _s = new Uint8Array({img.size}); _s")
+            src_px[:] = img.reshape(-1)
+            for rot, cv_rot in rot_map.items():
+                rw, rh = (72, 128) if rot in (90, 270) else (128, 72)
+                dst_px = js.eval(
+                    f"(() => {{ const d = new Uint8Array({rw*rh}); "
+                    f"createCpuAreaDownsampler(320, 180, {rot}, {rw}, {rh})(_s, 0, 320, 0, 0, _lut, d); return d; }})()"
+                )
+                got = np.array(dst_px, dtype=np.uint8).reshape((rh, rw))
+                ref = cv2.resize(img if cv_rot is None else cv2.rotate(img, cv_rot), (rw, rh), interpolation=cv2.INTER_AREA)
+                mae = float(np.mean(np.abs(got.astype(np.float32) - ref.astype(np.float32))))
+                self.assertLess(mae, 0.6, f"rot={rot} mae={mae}")
+
+
+if __name__ == "__main__":
+    unittest.main()

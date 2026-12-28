@@ -1,0 +1,56 @@
+// Bump when the shell changes. A new worker waits for open windows to close
+// so an active client never mixes modules from two versions.
+const SHELL = "opengolf-shell-v18";
+const paths = new Set([
+  "/",
+  "/manifest.webmanifest",
+  "/css/tracer.css",
+  "/js/tracer.js",
+  "/js/shotTracker.js",
+  "/js/lumaGrabber.js",
+  "/js/mp4Demux.js",
+  "/js/webcodecsTracer.js",
+  "/js/traceWorker.js",
+  "/js/pwa.js",
+  "/icons/golf-180.png",
+  "/icons/golf-192.png",
+  "/icons/golf-512.png",
+  "/assets/sample-tee-bg.jpg",
+]);
+
+self.addEventListener("install", (event) => {
+  const requests = [...paths].map((path) => new Request(path, {
+    cache: "reload", credentials: "omit", redirect: "error",
+  }));
+  event.waitUntil(caches.open(SHELL).then((cache) => cache.addAll(requests)));
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(caches.keys().then((names) => Promise.all(
+    names.filter((name) => name.startsWith("opengolf-shell-") && name !== SHELL)
+      .map((name) => caches.delete(name))
+  )));
+});
+
+self.addEventListener("fetch", (event) => {
+  const request = event.request;
+  const url = new URL(request.url);
+  if (request.method !== "GET" || url.origin !== self.location.origin || url.search ||
+      request.headers.has("range") || request.headers.has("authorization")) return;
+  const path = (url.pathname === "/tracer" || url.pathname === "/index.html") ? "/" : url.pathname;
+  if (!paths.has(path)) return;
+
+  // Network-first with a short timeout so online updates arrive promptly while
+  // offline phones never stall waiting on an unreachable LAN host.
+  event.respondWith((async () => {
+    const cache = await caches.open(SHELL);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2000);
+    try {
+      const response = await fetch(request, { signal: controller.signal });
+      if (response && response.ok) return response;
+    } catch { /* Offline or timed out — serve precached snapshot. */ }
+    finally { clearTimeout(timer); }
+    return (await cache.match(path)) || Response.error();
+  })());
+});

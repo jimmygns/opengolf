@@ -1,0 +1,13 @@
+[project]
+name = "opengolf"
+version = "0.1.0"
+description = "Standalone golf shot tracer PWA with optional local server fallback."
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.166.0",
+    "mini-racer>=0.14.1",
+    "numpy<3",
+    "opencv-python-headless<4.14",
+    "python-multipart>=0.0.34",
+    "uvicorn[standard]>=0.56.0",
+]

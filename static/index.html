@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0f271e" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="OpenGolf" />
+    <title>Shot Tracer · OpenGolf</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/golf-192.png" />
+    <link rel="apple-touch-icon" href="/icons/golf-180.png" />
+    <link rel="stylesheet" href="/css/tracer.css" />
+    <script type="module" src="/js/pwa.js"></script>
+    <script type="module" src="/js/tracer.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <a id="home" class="brand" href="/" aria-label="OpenGolf — Home"><img src="/icons/golf-180.png" width="38" height="38" alt="" />OpenGolf</a>
+        <button id="lang" data-text="language">中文</button>
+      </header>
+
+      <section id="welcome" aria-labelledby="title">
+        <div class="intro">
+          <h1 id="title"><span data-text="shot">Shot</span> <em data-text="tracer">Tracer</em></h1>
+          <p data-text="intro">Choose a swing video or open your camera. Hold steady—the shot line draws automatically after impact.</p>
+          <p id="error" role="alert" hidden></p>
+          <div class="actions">
+            <input id="videoInput" type="file" accept="video/*,.mp4,.mov,.m4v,.webm" hidden />
+            <button class="primary" id="choose">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="2.5" y="4" width="19" height="16" rx="3.5" /><path d="m10 9 5 3-5 3Z" fill="currentColor" />
+              </svg>
+              <span data-text="choose">Choose video</span>
+            </button>
+            <button class="secondary" id="camera">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 6.5h4L9 4h6l2 2.5h3a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8.5a2 2 0 0 1 1-2Z" />
+                <circle cx="12" cy="13" r="3.5" />
+              </svg>
+              <span data-text="camera">Live camera</span>
+            </button>
+            <span class="drop-tip" data-text="drop">or drag a video here</span>
+          </div>
+        </div>
+      </section>
+      <footer id="footer">
+        <span>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="5" y="10" width="14" height="11" rx="2.5" /><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 4v3" />
+          </svg>
+          <span data-text="private">Runs on your device · works offline</span>
+        </span>
+        <button data-install hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" /></svg>
+          <span data-text="install">Install app</span>
+        </button>
+      </footer>
+
+      <section id="player" hidden>
+        <div class="status-bar">
+          <strong id="status" role="status"></strong>
+          <span id="gaps" data-text="gaps" hidden>Gap</span>
+          <span id="projected" data-text="projected" hidden>Estimated</span>
+          <button id="close">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+            <span id="closeLabel">Close</span>
+          </button>
+        </div>
+        <div id="screen"><canvas id="trace" aria-hidden="true"></canvas></div>
+        <p id="hint" role="status" hidden></p>
+        <div class="controls" id="fileControls" hidden>
+          <button id="play" class="primary">
+            <svg id="playIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5 19 12 7 19.5Z" fill="currentColor" /></svg>
+            <svg id="pauseIcon" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M8 5v14m8-14v14" stroke-width="4" /></svg>
+            <svg id="replayIcon" viewBox="0 0 24 24" aria-hidden="true" hidden><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6" /></svg>
+          </button>
+          <span id="elapsed">0:00.00</span>
+          <input id="timeline" type="range" min="0" step="0.001" value="0" />
+          <span id="duration">0:00.00</span>
+          <button id="speed">0.5×</button>
+        </div>
+        <div class="controls" id="liveControls" hidden>
+          <button id="flip" class="secondary">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10a9 9 0 0 1 15-4l2 2M20 3v5h-5m6 6a9 9 0 0 1-15 4l-2-2m0 5v-5h5" /></svg>
+            <span data-text="flip">Flip camera</span>
+          </button>
+          <button id="rearm" class="primary">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5" /><path d="M12 2v4m0 12v4M2 12h4m12 0h4" /></svg>
+            <span data-text="next">Next shot</span>
+          </button>
+        </div>
+      </section>
+    </main>
+
+    <div id="drop" data-text="dropNow" hidden>Drop video to trace</div>
+    <dialog id="installHelp" aria-labelledby="installTitle">
+      <form method="dialog">
+        <div><h2 id="installTitle">Install OpenGolf</h2><button id="installClose" aria-label="Close">×</button></div>
+        <p id="installSecure" hidden></p>
+        <p><strong>iPhone / iPad</strong><span id="installApple"></span></p>
+        <p><strong>Chrome / Edge</strong><span id="installChrome"></span></p>
+        <p id="installNote"></p>
+      </form>
+    </dialog>
+  </body>
+</html>
