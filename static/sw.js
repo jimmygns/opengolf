@@ -1,6 +1,6 @@
 // Bump when the shell changes. A new worker waits for open windows to close
 // so an active client never mixes modules from two versions.
-const SHELL = "opengolf-shell-v21";
+const SHELL = "opengolf-shell-v22";
 const BASE = new URL("./", self.location.href);
 const BASE_PATH = BASE.pathname;
 const paths = new Set([

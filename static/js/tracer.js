@@ -122,7 +122,7 @@ const labels = {
   choose: ["Choose video", "选择视频"], camera: ["Live camera", "实时相机"],
   drop: ["or drag a video here", "或拖入视频"], dropNow: ["Drop video to trace", "松开即可开始追踪"],
   private: ["Runs on your device · works offline", "在本机逐帧处理 · 支持离线使用"], install: ["Install app", "安装应用"],
-  close: ["Close", "关闭"], stop: ["Stop", "停止"], flip: ["Flip camera", "切换镜头"], next: ["Next shot", "下一球"],
+  close: ["Close", "关闭"], stop: ["Stop", "停止"], next: ["Next shot", "下一球"],
   play: ["Play", "播放"], pause: ["Pause", "暂停"], replay: ["Replay", "重播"],
   timeline: ["Video position", "视频进度"], speed: ["Playback speed", "播放速度"],
   opening: ["Loading video…", "正在加载视频…"],
@@ -280,9 +280,6 @@ function updateStatus(s) {
   const showTransport = Boolean(s.ready && (!live || clip));
   $("fileControls").hidden = !showTransport;
   $("liveControls").hidden = !s.ready || !live;
-  if (live) {
-    $("flip").hidden = Boolean(clip || s.liveClipTarget != null || s.singleCamera);
-  }
   if (showTransport) {
     const action = clip
       ? (clip.playing ? "pause" : "play")
@@ -1585,23 +1582,28 @@ function openFile(file) {
   v.src = s.url;
 }
 
-async function openCamera(facing = "environment", deviceId) {
+async function openCamera() {
   if (!window.isSecureContext) return closeSession("secure");
   if (!navigator.mediaDevices?.getUserMedia) return closeSession("unavailable");
   const s = startSession(true);
-  $("flip").hidden = false;
+  const baseVideo = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 35 } };
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: {
-        ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: facing } }),
-        width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 35 },
-      },
-    });
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { ...baseVideo, facingMode: { exact: "environment" } },
+      });
+    } catch (error) {
+      if (error?.name !== "OverconstrainedError") throw error;
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { ...baseVideo, facingMode: { ideal: "environment" } },
+      });
+    }
     if (session !== s) return stream.getTracks().forEach((track) => track.stop());
     s.stream = stream;
-    const track = stream.getVideoTracks()[0], settings = track.getSettings();
-    s.facing = settings.facingMode || facing;
+    const track = stream.getVideoTracks()[0];
     track.onended = () => { if (session === s) closeSession("lost"); };
     s.video.srcObject = stream;
     await s.video.play();
@@ -1612,16 +1614,6 @@ async function openCamera(facing = "environment", deviceId) {
       else lock.release().catch(() => {});
     }).catch(() => {});
     updateStatus(s);
-    navigator.mediaDevices.enumerateDevices?.().then((devices) => {
-      if (session !== s) return;
-      const cameras = devices.filter((d) => d.kind === "videoinput");
-      s.singleCamera = cameras.length < 2;
-      $("flip").hidden = Boolean(s.clip || s.liveClipTarget != null || s.singleCamera);
-      if (!settings.facingMode && cameras.length > 1) {
-        const index = cameras.findIndex((d) => d.deviceId === settings.deviceId);
-        s.nextDevice = cameras[(index + 1) % cameras.length].deviceId;
-      }
-    }).catch(() => {});
   } catch (error) {
     if (session === s) closeSession(error.name === "NotAllowedError" ? "denied" : "unavailable");
   }
@@ -1654,7 +1646,6 @@ $("videoInput").onchange = ({ target }) => {
   if (file) openFile(file);
 };
 $("camera").onclick = () => openCamera();
-$("flip").onclick = () => openCamera(session.facing === "environment" ? "user" : "environment", session.nextDevice);
 $("rearm").onclick = () => rearm(session);
 $("home").onclick = (event) => {
   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
