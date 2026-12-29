@@ -2424,7 +2424,113 @@ function solveSym3(a00, a01, a02, a11, a12, a22, b0, b1, b2) {
 // spin-decay fallback. Returns normalized points starting at the last observation
 // (high shots may briefly dip below y = 0 before re-entering); never modifies
 // ShotTracker.points.
-export function projectTrajectory(points, model, w, h) {
+// Estimate the normalized vertical horizon y in [0.32, 0.62] from a single small
+// RGBA frame (recommended 64x128) by finding the topmost sustained transition into
+// smooth green turf across 16 vertical strips. Uses horizontal roughness only so a
+// sharp horizontal horizon edge does not erode the first turf row, and skips scenes
+// without green turf (e.g. brown desert, snow, indoor bays) or high cross-frame MAD.
+export function estimateHorizonY(rgba, w, h) {
+  if (!rgba || !(w >= 16) || !(h >= 32) || rgba.length < w * h * 4) return null;
+  const n = w * h;
+  const luma = new Float32Array(n);
+  const exg = new Float32Array(n);
+  const gx = new Float32Array(n);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const i = row + x;
+      const j = i * 4;
+      const r = rgba[j], g = rgba[j + 1], b = rgba[j + 2];
+      const lv = 0.299 * r + 0.587 * g + 0.114 * b;
+      luma[i] = lv;
+      exg[i] = 2 * g - r - b;
+      gx[i] = x > 0 ? Math.abs(lv - luma[i - 1]) : 0;
+    }
+  }
+  const medOf = (arr) => {
+    arr.sort((a, b) => a - b);
+    const mid = arr.length >> 1;
+    return arr.length & 1 ? arr[mid] : 0.5 * (arr[mid - 1] + arr[mid]);
+  };
+
+  // Sample reference turf from outer columns below the expected horizon (avoiding
+  // the golfer near center and dark foreground tee mats near the bottom edge).
+  const ry0 = Math.floor(0.55 * h);
+  const ry1 = Math.floor(0.70 * h);
+  const lx0 = Math.max(0, Math.round(w * (2 / 64)));
+  const lx1 = Math.max(lx0 + 1, Math.round(w * (18 / 64)));
+  const rx0 = Math.min(w - 1, Math.round(w * (46 / 64)));
+  const rx1 = Math.min(w, Math.round(w * (62 / 64)));
+  const refExg = [];
+  const refY = [];
+  const refGx = [];
+  for (let y = ry0; y < ry1; y++) {
+    const row = y * w;
+    for (let x = lx0; x < lx1; x++) {
+      refExg.push(exg[row + x]); refY.push(luma[row + x]); refGx.push(gx[row + x]);
+    }
+    for (let x = rx0; x < rx1; x++) {
+      refExg.push(exg[row + x]); refY.push(luma[row + x]); refGx.push(gx[row + x]);
+    }
+  }
+  if (!refExg.length) return null;
+  const turfExg = medOf(refExg.slice());
+  if (turfExg < 14) return null;
+
+  const greenGate = Math.max(8, 0.5 * turfExg);
+  const gY = [], gGx = [];
+  for (let i = 0; i < refExg.length; i++) {
+    if (refExg[i] >= greenGate) { gY.push(refY[i]); gGx.push(refGx[i]); }
+  }
+  if (gY.length < Math.max(16, Math.round(refExg.length * 0.065))) return null;
+  const thExg = Math.max(10, 0.38 * turfExg);
+  const thY = Math.max(22, 0.30 * medOf(gY));
+  const thGx = Math.max(10, 2.8 * medOf(gGx));
+
+  const isTurf = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    if (exg[i] >= thExg && luma[i] >= thY && gx[i] <= thGx) isTurf[i] = 1;
+  }
+
+  const band = Math.max(2, Math.round(h * (3 / 128)));
+  const stripW = Math.max(1, Math.floor(w / 16));
+  const i0 = Math.max(band, Math.round(0.32 * h));
+  const i1 = Math.min(h - band - 1, Math.round(0.62 * h));
+  const col = new Float32Array(h);
+  const cands = [];
+  for (let cx = 0; cx < w; cx += stripW) {
+    const cxEnd = Math.min(w, cx + stripW);
+    const invSw = 1 / (cxEnd - cx);
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      let sum = 0;
+      for (let x = cx; x < cxEnd; x++) sum += isTurf[row + x];
+      col[y] = sum * invSw;
+    }
+    for (let y = i0; y <= i1; y++) {
+      let above = 0, below = 0;
+      for (let k = 0; k < band; k++) { above += col[y - band + k]; below += col[y + k]; }
+      if (above < 0.25 * band && below >= 0.65 * band) {
+        const y2End = Math.min(h, y + band * 2);
+        let below2 = below;
+        for (let yy = y + band; yy < y2End; yy++) below2 += col[yy];
+        if (below2 >= 0.55 * (y2End - y)) {
+          cands.push(y / h);
+          break;
+        }
+      }
+    }
+  }
+  if (cands.length < 4) return null;
+  const med = medOf(cands.slice());
+  const mad = medOf(cands.map((v) => Math.abs(v - med)));
+  const madMax = 0.055;
+  if (mad > madMax) return null;
+  const conf = Math.min(1, cands.length / 10) * Math.max(0, 1 - mad / madMax);
+  return { y: med, conf };
+}
+
+export function projectTrajectory(points, model, w, h, horizon = null) {
   if (!points || !(w > 0) || !(h > 0)) return [];
   const isShort = Boolean(model?.shortFlight);
   if (points.length < (isShort ? 2 : 4)) return [];
@@ -2689,7 +2795,20 @@ export function projectTrajectory(points, model, w, h) {
   const y0Eff = Math.min(y0 / h, 0.80);
   const yApNorm = clamp(yApex / h, 0, 0.70);
   let yLand = clamp((0.02 + 0.55 * y0Eff + 0.17 * yApNorm) * h, 0.41 * h, 0.58 * h);
-  if (descending) yLand = Math.min(y0 - 0.05 * h, Math.max(yLand, yl + 0.015 * h));
+  if (horizon && Number.isFinite(horizon.y) && Number.isFinite(horizon.conf) && horizon.conf > 0) {
+    const yh = clamp(horizon.y, 0.30, 0.65);
+    const yf = yLand / h;
+    const diff = yh - yf;
+    // Smooth Cauchy blend toward the measured turf horizon; slightly tighter
+    // downward so foreground shadows/ponds do not push landing into the ground.
+    const sig = diff <= 0 ? 0.08 : 0.06;
+    const weight = clamp(horizon.conf, 0, 1) / (1 + (diff / sig) ** 2);
+    yLand = (yf + weight * diff) * h;
+  }
+  // If the ball is already observed descending at or below yLand (e.g. a low or
+  // chunked shot landing short of the far horizon), stop at the last observed point
+  // instead of extending a projected stub into the ground.
+  if (descending && yl >= yLand) return [];
 
   // C2-continuous late-flight spin-decay fallback (zero position, slope, or
   // curvature jump at s = sAnchor) only when the unconstrained model exceeds sCap.

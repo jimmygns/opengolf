@@ -59,6 +59,7 @@ def trace_video_file(path: str) -> dict:
     frames_read = 0
     rw = rh = 0
     last_t = -1.0
+    horizon_bgr = None
 
     try:
         with _V8_LOCK, MiniRacer() as js:
@@ -92,8 +93,11 @@ def trace_video_file(path: str) -> dict:
                 pixels[:] = gray.reshape(-1)
                 phase = push(float(t))
                 frames_read += 1
+                was_ready = saw_ready
                 if phase in ("ready", "tracking", "held"):
                     saw_ready = True
+                if frames_read == 1 or (saw_ready and not was_ready) or phase == "held":
+                    horizon_bgr = cv2.resize(bgr, (64, 128), interpolation=cv2.INTER_AREA)
                 if phase == "held":
                     break
 
@@ -103,12 +107,19 @@ def trace_video_file(path: str) -> dict:
             js.eval("_tr.flush?.();")
             if js.eval("_tr.phase") == "held":
                 saw_ready = True
+            if horizon_bgr is not None:
+                hor_rgba = cv2.cvtColor(horizon_bgr, cv2.COLOR_BGR2RGBA)
+                hor_buf = js.eval("let _hbuf = new Uint8Array(64 * 128 * 4); _hbuf")
+                hor_buf[:] = hor_rgba.reshape(-1)
+                js.eval("var _hor = estimateHorizonY(_hbuf, 64, 128);")
+            else:
+                js.eval("var _hor = null;")
             payload = json.loads(
                 js.eval(
                     f"""JSON.stringify({{
                       points: _tr.points,
                       confirmed: Number.isFinite(_tr.confirmedAt) ? _tr.confirmedAt : null,
-                      tail: (_tr.points.length >= 4 || (_tr.points.length >= 2 && _tr.model?.shortFlight)) ? projectTrajectory(_tr.points, _tr.model, {rw}, {rh}) : [],
+                      tail: (_tr.points.length >= 4 || (_tr.points.length >= 2 && _tr.model?.shortFlight)) ? projectTrajectory(_tr.points, _tr.model, {rw}, {rh}, _hor) : [],
                     }})"""
                 )
             )

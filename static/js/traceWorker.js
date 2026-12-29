@@ -78,6 +78,7 @@ self.onmessage = async ({ data }) => {
         t,
         phase,
         points,
+        model: phase === "held" ? liveTracker.model : null,
         tail,
         confirmedAt: Number.isFinite(liveTracker.confirmedAt) ? liveTracker.confirmedAt : null,
         buf,

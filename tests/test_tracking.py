@@ -136,6 +136,64 @@ class ShotTracerTests(unittest.TestCase):
                 if i > 0:
                     self.assertGreater(p["t"], stail[i - 1]["t"])
 
+            # Optional horizon shifts landing height cleanly; already-descending low shots return no stub.
+            tail_high = json.loads(js.eval(
+                f"JSON.stringify(projectTrajectory({json.dumps(pts)}, null, 432, 768, {{y: 0.42, conf: 0.95}}))"
+            ))
+            tail_low = json.loads(js.eval(
+                f"JSON.stringify(projectTrajectory({json.dumps(pts)}, null, 432, 768, {{y: 0.54, conf: 0.95}}))"
+            ))
+            self.assertLess(tail_high[-1]["y"], tail_low[-1]["y"] - 0.04)
+            low_chunk = [
+                {"t": 0.0 + i * 0.05, "x": 0.5, "y": 0.78 - 1.4 * (i * 0.05) + 1.8 * (i * 0.05) ** 2}
+                for i in range(12)
+            ]
+            self.assertEqual(
+                js.eval(f"JSON.stringify(projectTrajectory({json.dumps(low_chunk)}, null, 432, 768, {{y: 0.45, conf: 0.9}}))"),
+                "[]",
+            )
+
+    def test_estimate_horizon_y(self) -> None:
+        import numpy as np
+        source = (STATIC / "js/shotTracker.js").read_text(encoding="utf-8").replace("export ", "")
+        with MiniRacer() as js:
+            js.eval(source)
+            buf = js.eval("const _hb = new Uint8Array(64 * 128 * 4); _hb")
+            for true_y in (0.43, 0.55):
+                img = np.zeros((128, 64, 4), dtype=np.uint8)
+                cut = int(round(true_y * 128))
+                sky = int(round(0.28 * 128))
+                img[:sky, :, :3] = (170, 200, 235)  # sky
+                img[sky:cut, :, :3] = (35, 50, 30)  # dark treeline
+                # Smooth green turf with a dark golfer column in the center
+                img[cut:, :, :3] = (85, 138, 62)
+                img[cut - 10:, 24:38, :3] = (30, 32, 36)
+                img[:, :, 3] = 255
+                buf[:] = img.reshape(-1)
+                res = json.loads(js.eval("JSON.stringify(estimateHorizonY(_hb, 64, 128))"))
+                self.assertIsNotNone(res)
+                self.assertAlmostEqual(res["y"], true_y, delta=0.025)
+                self.assertGreater(res["conf"], 0.65)
+
+            # Rough green tree canopy above smooth turf should not trick the horizon into the treetops.
+            rng = np.random.default_rng(42)
+            img = np.zeros((128, 64, 4), dtype=np.uint8)
+            img[:40, :, :3] = (180, 205, 230)
+            noise = rng.integers(-45, 46, (24, 64, 1))
+            img[40:64, :, :3] = np.clip(np.array([45, 95, 35]) + noise, 0, 255).astype(np.uint8)
+            img[64:, :, :3] = (90, 145, 65)
+            img[:, :, 3] = 255
+            buf[:] = img.reshape(-1)
+            res = json.loads(js.eval("JSON.stringify(estimateHorizonY(_hb, 64, 128))"))
+            self.assertIsNotNone(res)
+            self.assertGreater(res["y"], 0.48)
+
+            # Non-green (brown desert / indoor) scene returns null so caller uses framing prior.
+            brown = np.full((128, 64, 4), (130, 118, 98, 255), dtype=np.uint8)
+            buf[:] = brown.reshape(-1)
+            self.assertEqual(js.eval("estimateHorizonY(_hb, 64, 128)"), None)
+            self.assertEqual(js.eval("estimateHorizonY(new Uint8Array(10), 64, 128)"), None)
+
     def test_shot_tracker_reset_matches_fresh(self) -> None:
         source = (STATIC / "js/shotTracker.js").read_text(encoding="utf-8").replace("export ", "")
         clip = bt.scene(83, 60)

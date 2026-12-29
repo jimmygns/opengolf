@@ -14,7 +14,7 @@ import {
   tailFractionAt,
 } from "./clipRecorder.js";
 import { createGlLumaGrabber } from "./lumaGrabber.js";
-import { ShotTracker, projectTrajectory } from "./shotTracker.js";
+import { ShotTracker, estimateHorizonY, projectTrajectory } from "./shotTracker.js";
 import { traceWithWebCodecs } from "./webcodecsTracer.js";
 
 const APP_BASE = new URL("../", import.meta.url);
@@ -304,12 +304,32 @@ function cancelTail(s) {
   }
 }
 
+let horizonCtx = null;
+function sampleVideoHorizon(video) {
+  if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return null;
+  try {
+    if (!horizonCtx) {
+      const canvas = document.createElement("canvas");
+      canvas.width = 64;
+      canvas.height = 128;
+      horizonCtx = canvas.getContext("2d", { willReadFrequently: true });
+    }
+    if (!horizonCtx) return null;
+    horizonCtx.drawImage(video, 0, 0, 64, 128);
+    return estimateHorizonY(horizonCtx.getImageData(0, 0, 64, 128).data, 64, 128);
+  } catch {
+    return null;
+  }
+}
+
 function ensureTail(s) {
   const pts = s.tracker?.points;
   const canProject = pts && (pts.length >= 4 || (pts.length >= 2 && s.tracker.model?.shortFlight));
   if (s.tail || !canProject) return;
   const { width, height } = s.ctx.canvas;
-  s.tail = projectTrajectory(pts, s.tracker.model, width, height);
+  const hor = sampleVideoHorizon(s.video) || s.horizon || null;
+  if (hor) s.horizon = hor;
+  s.tail = projectTrajectory(pts, s.tracker.model, width, height, hor);
 }
 
 function revealTail(s) {
@@ -1043,7 +1063,20 @@ function beginLiveClipReplay(s) {
 
 function onLiveShotHeld(s, curTime) {
   if (session !== s || !s.live || s.clip || s.liveClipTarget != null) return;
-  if (s.tracker?.model) ensureTail(s);
+  const pts = s.tracker?.points;
+  const canProject = pts && (pts.length >= 4 || (pts.length >= 2 && s.tracker.model?.shortFlight));
+  if (canProject) {
+    const hor = sampleVideoHorizon(s.video) || s.horizon || null;
+    if (hor) {
+      s.horizon = hor;
+      cancelTail(s);
+      s.tailFrac = 0;
+      s.shownTail = -1;
+      s.tail = projectTrajectory(pts, s.tracker.model, s.ctx.canvas.width, s.ctx.canvas.height, hor);
+    } else if (s.tracker?.model) {
+      ensureTail(s);
+    }
+  }
   revealTail(s);
   const win = clipWindow(s.tracker?.points);
   if (!win) {
@@ -1070,6 +1103,7 @@ function rearm(s) {
   disposeClip(s);
   s.tracker = null;
   s.tail = null;
+  s.horizon = null;
   s.tailFrac = 0;
   s.shownTail = 0;
   s.frozen = false;
@@ -1139,7 +1173,12 @@ function analyze(s, time) {
           s.workerBusy = false;
           if (msg.error || msg.ignored) return;
           const prevPhase = s.tracker?.phase;
-          s.tracker = { phase: msg.phase, points: msg.points || s.tracker?.points || [], confirmedAt: msg.confirmedAt };
+          s.tracker = {
+            phase: msg.phase,
+            points: msg.points || s.tracker?.points || [],
+            confirmedAt: msg.confirmedAt,
+            model: msg.model ?? s.tracker?.model ?? null,
+          };
           if (msg.phase === "ready" || msg.phase === "tracking" || msg.phase === "held") {
             s.sawReady = true;
             s.retrying = false;

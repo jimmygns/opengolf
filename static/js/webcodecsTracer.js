@@ -6,7 +6,7 @@
 
 import { createCpuAreaDownsampler, createGlLumaGrabber } from "./lumaGrabber.js";
 import { demuxMp4 } from "./mp4Demux.js";
-import { ShotTracker, projectTrajectory } from "./shotTracker.js";
+import { ShotTracker, estimateHorizonY, projectTrajectory } from "./shotTracker.js";
 
 const TARGET_FPS = 30;
 const MAX_TRACE_FRAMES = 3600;
@@ -52,6 +52,38 @@ function drawFallbackGray(frame, rotation, rw, rh, state, dst) {
   const { data } = ctx.getImageData(0, 0, rw, rh);
   for (let i = 0, j = 0; i < dst.length; i++, j += 4) {
     dst[i] = (77 * data[j] + 150 * data[j + 1] + 29 * data[j + 2]) >> 8;
+  }
+}
+
+function sampleHorizon(frame, rotation) {
+  try {
+    const sw = 64, sh = 128;
+    const canvas = typeof OffscreenCanvas === "function"
+      ? new OffscreenCanvas(sw, sh)
+      : (typeof document !== "undefined" ? Object.assign(document.createElement("canvas"), { width: sw, height: sh }) : null);
+    if (!canvas) return null;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return null;
+    const fRot = (((frame.rotation ?? 0) % 360) + 360) % 360;
+    const rot = (rotation - fRot + 360) % 360;
+    if (rot === 90) {
+      ctx.translate(sw, 0);
+      ctx.rotate(Math.PI / 2);
+      ctx.drawImage(frame, 0, 0, sh, sw);
+    } else if (rot === 180) {
+      ctx.translate(sw, sh);
+      ctx.rotate(Math.PI);
+      ctx.drawImage(frame, 0, 0, sw, sh);
+    } else if (rot === 270) {
+      ctx.translate(0, sh);
+      ctx.rotate(-Math.PI / 2);
+      ctx.drawImage(frame, 0, 0, sh, sw);
+    } else {
+      ctx.drawImage(frame, 0, 0, sw, sh);
+    }
+    return estimateHorizonY(ctx.getImageData(0, 0, sw, sh).data, sw, sh);
+  } catch {
+    return null;
   }
 }
 
@@ -234,7 +266,12 @@ export async function traceWithWebCodecs(file, { signal, onProgress } = {}) {
       lastT = t;
       tracker.push(gray, t);
       processed++;
+      const wasReady = sawReady;
       if (tracker.phase === "ready" || tracker.phase === "tracking" || tracker.phase === "held") sawReady = true;
+      if (processed === 1 || (sawReady && !wasReady) || tracker.phase === "held") {
+        const hNow = sampleHorizon(frame, info.rotation);
+        if (hNow) state.horizon = hNow;
+      }
       if (tracker.phase === "held") stop = true;
       if (onProgress) {
         const pct = Math.min(99, Math.floor(((idx + 1) / sampleLimit) * 100));
@@ -316,7 +353,7 @@ export async function traceWithWebCodecs(file, { signal, onProgress } = {}) {
   if (tracker.phase === "held") sawReady = true;
   const points = tracker.points;
   const tail = (points.length >= 4 || (points.length >= 2 && tracker.model?.shortFlight))
-    ? projectTrajectory(points, tracker.model, rw, rh)
+    ? projectTrajectory(points, tracker.model, rw, rh, state.horizon ?? null)
     : [];
   return {
     points,
