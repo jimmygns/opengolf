@@ -111,7 +111,7 @@ function parseVideoEntry(bytes, view, stsd) {
 
 // Parse a moov payload (bytes strictly inside the moov box header).
 // Exported separately so tests can verify the exact JS demuxer in V8.
-export function parseMoov(moovBytes, fileSize = Infinity) {
+export function parseMoov(moovBytes, fileSize = Infinity, quickTime = false) {
   const bytes = moovBytes instanceof Uint8Array ? moovBytes : new Uint8Array(moovBytes);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (findBox(view, 0, bytes.byteLength, "mvex")) return null; // Fragmented MP4 unsupported.
@@ -229,7 +229,9 @@ export function parseMoov(moovBytes, fileSize = Infinity) {
   const pts = new Float64Array(dts);
   let hasCtts = false;
   if (ctts && ctts.end - ctts.start >= 8) {
-    const ver = view.getUint8(ctts.start);
+    // QuickTime writers can encode signed offsets in a version-0 ctts.
+    // ISO MP4 version 0 still requires unsigned offsets.
+    const signed = quickTime || view.getUint8(ctts.start) === 1;
     const cnt = view.getUint32(ctts.start + 4);
     if (ctts.start + 8 + cnt * 8 <= ctts.end) {
       hasCtts = true;
@@ -237,7 +239,7 @@ export function parseMoov(moovBytes, fileSize = Infinity) {
       for (let i = 0; i < cnt && ci < sampleCount; i++) {
         const p = ctts.start + 8 + i * 8;
         const run = view.getUint32(p);
-        const off = ver === 1 ? view.getInt32(p + 4) : view.getUint32(p + 4);
+        const off = signed ? view.getInt32(p + 4) : view.getUint32(p + 4);
         for (let k = 0; k < run && ci < sampleCount; k++) pts[ci++] += off;
       }
     }
@@ -294,16 +296,15 @@ export function parseMoov(moovBytes, fileSize = Infinity) {
 export async function demuxMp4(file) {
   if (!file || file.size < 16) return null;
   let pos = 0;
-  let seenFtyp = false;
+  let quickTime = false;
   while (pos + 8 <= file.size) {
-    const hdrBuf = await file.slice(pos, Math.min(file.size, pos + 16)).arrayBuffer();
+    const hdrBuf = await file.slice(pos, Math.min(file.size, pos + 20)).arrayBuffer();
     if (hdrBuf.byteLength < 8) return null;
     const view = new DataView(hdrBuf);
     let size = view.getUint32(0);
     const type = fourcc(view, 4);
     let header = 8;
     if (pos === 0 && !TOP_TYPES.has(type)) return null;
-    if (type === "ftyp") seenFtyp = true;
     if (size === 1) {
       if (hdrBuf.byteLength < 16) return null;
       size = readU64(view, 8);
@@ -312,12 +313,12 @@ export async function demuxMp4(file) {
       size = file.size - pos;
     }
     if (size < header || pos + size > file.size) return null;
+    if (type === "ftyp" && size >= header + 4) quickTime = fourcc(view, header) === "qt  ";
     if (type === "moov") {
-      if (!seenFtyp && pos === 0) seenFtyp = true;
       const payloadSize = size - header;
       if (payloadSize > MAX_MOOV_BYTES) return null;
       const moovBuf = await file.slice(pos + header, pos + size).arrayBuffer();
-      return parseMoov(new Uint8Array(moovBuf), file.size);
+      return parseMoov(new Uint8Array(moovBuf), file.size, quickTime);
     }
     pos += size;
   }

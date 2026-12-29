@@ -29,6 +29,8 @@ export const TRACE_POLICY = Object.freeze({
   borderShakeFrac: 0.11,
 });
 
+const DRIFT_RADIUS = 2;
+const DRIFT_MIN_HITS = 5;
 const clamp = (n, a, b) => (n < a ? a : n > b ? b : n);
 const hypot = Math.hypot;
 const cmpNum = (a, b) => a - b;
@@ -317,6 +319,7 @@ export class ShotTracker {
     this.bgHead = -1;
     this.lastBgTime = -Infinity;
     this.frames = [];
+    this.driftFrames = [];
     this.stableSince = Infinity;
     this.lastUnstable = -Infinity;
     this.trackLag = 1;
@@ -331,6 +334,7 @@ export class ShotTracker {
 
   resetWindow(keepCurrIdx, t) {
     this.frames = [];
+    this.driftFrames = [];
     this.bgCount = 0;
     this.bgHead = -1;
     this.lastBgTime = -Infinity;
@@ -465,11 +469,39 @@ export class ShotTracker {
     }
   }
 
+  // Estimate a small translation on the two image margins. Clipping the cost
+  // limits the influence of a passing club or a moving golfer on either side.
+  borderShift(mid, neighbor) {
+    const { w, h } = this;
+    const pad = DRIFT_RADIUS + 1;
+    let best = Infinity, unaligned = Infinity, offset = 0;
+    for (let dy = -DRIFT_RADIUS; dy <= DRIFT_RADIUS; dy++) {
+      for (let dx = -DRIFT_RADIUS; dx <= DRIFT_RADIUS; dx++) {
+        const d = dy * w + dx;
+        let cost = 0, count = 0;
+        for (let y = pad; y < h - pad; y += 10) {
+          for (let x = pad; x < w * 0.14; x += 14) {
+            const i = y * w + x, j = y * w + w - 1 - x;
+            cost += Math.min(30, Math.abs(mid[i] - neighbor[i + d]));
+            cost += Math.min(30, Math.abs(mid[j] - neighbor[j + d]));
+            count += 2;
+          }
+        }
+        const error = cost / count;
+        if (!d) unaligned = error;
+        if (error < best) { best = error; offset = d; }
+      }
+    }
+    // Require a low residual and a clear improvement over no shift.
+    if (best > 9) return null;
+    return best < 0.8 * unaligned ? offset : 0;
+  }
+
   // Signed 3-frame symmetric differencing on `mid` against `(prev, next)`.
   // Also records coarse 16x16 foreground density and 16-point cumulative-bg ring
   // isolation so leading-edge pixels of large moving limbs/shirts are distinguished
   // from compact isolated balls and thin motion-blurred streaks.
-  extractCandidates(prev, mid, next, tMid, refBg) {
+  extractCandidates(prev, mid, next, tMid, refBg, prevOffset = 0, nextOffset = 0) {
     const { w, h, n, scale, mask, valBuf, active, queue, cellCnt, gx, gy, policy } = this;
     const floor = this.interval > 0.022 ? Math.max(5, policy.diffFloor - 1) : policy.diffFloor;
     const thresh = Math.max(floor, Math.round(policy.noiseMult * this.noise));
@@ -477,14 +509,15 @@ export class ShotTracker {
     cellCnt.fill(0);
     let fg = 0;
 
-    for (let y = 1; y < h - 1; y++) {
+    const pad = prevOffset || nextOffset ? DRIFT_RADIUS + 1 : 1;
+    for (let y = pad; y < h - pad; y++) {
       const row = y * w;
-      const end = row + w - 1;
-      for (let i = row + 1; i < end; i++) {
+      const end = row + w - pad;
+      for (let i = row + pad; i < end; i++) {
         const m = mid[i];
-        const d1 = m - prev[i];
+        const d1 = m - prev[i + prevOffset];
         if (d1 >= thresh) {
-          const d2 = m - next[i];
+          const d2 = m - next[i + nextOffset];
           if (d2 >= thresh) {
             mask[i] = 1;
             valBuf[i] = d1 < d2 ? d1 : d2;
@@ -495,7 +528,7 @@ export class ShotTracker {
             }
           }
         } else if (d1 <= -thresh) {
-          const d2 = m - next[i];
+          const d2 = m - next[i + nextOffset];
           if (d2 <= -thresh) {
             mask[i] = 2;
             const ad1 = -d1, ad2 = -d2;
@@ -824,7 +857,7 @@ export class ShotTracker {
   // Backward-ray search from the first inlier into buffered pre-launch frames to
   // snap the exact ball origin (compact stationary extremum that vanished inside
   // a quiet ground surround).
-  snapOrigin(chain, fit, currGray, minKeep = 4) {
+  snapOrigin(chain, fit, currGray, minKeep = 4, drift = false) {
     const { w, h, scale } = this;
     const p1 = chain[0];
     const vMag = hypot(fit.vx, fit.vy);
@@ -844,8 +877,10 @@ export class ShotTracker {
     // ball at df=0 does not hide the true vanished ball just above it.
     const aheadD = chain.length >= 2 ? Math.min(28, 0.065 * scale, hypot(chain[1].x - p1.x, chain[1].y - p1.y) * 0.9) : 0;
     const minD = Math.max(-aheadD, (minY - p1.y) / Math.max(0.25, -uy));
-    const halfW = Math.max(8, Math.round(0.036 * scale));
     const rRing = Math.max(4, Math.round(0.015 * scale));
+    // Under camera motion a distant patch of grass can also appear to vanish.
+    // Keep the origin near the fitted ray and within one exposure plus jitter.
+    const halfW = drift ? rRing : Math.max(8, Math.round(0.036 * scale));
     const rOut = Math.max(9, Math.round(0.044 * scale));
     const k1 = fit.k;
     const vanFloor = Math.max(16, Math.round(4.0 * this.noise));
@@ -872,7 +907,7 @@ export class ShotTracker {
       for (let d = minD; d <= maxD; d += stepD) {
         const dPos = d > 0 ? d : 0;
         const s1 = dPos / (vMag + k1 * dPos);
-        if (s1 > 0.36) break;
+        if (s1 > (drift ? 1.5 * this.interval : 0.36)) break;
         const zInv = vMag / (vMag + k1 * dPos);
         const k0 = k1 / zInv;
         if (k0 > 55) break;
@@ -1047,18 +1082,19 @@ export class ShotTracker {
   }
 
   // Pair/triplet-seeded perspective-deceleration RANSAC over the rolling window.
-  searchTrajectory(currGray, tNow, isFlush = false) {
-    const { frames, scale, h, policy } = this;
+  searchTrajectory(currGray, tNow, isFlush = false, drift = false) {
+    const { scale, h, policy } = this;
+    const frames = drift ? this.driftFrames : this.frames;
     const nFrames = frames.length;
     if (nFrames < 3) return false;
 
     const newest = frames[nFrames - 1];
     if (!newest.cands.length) return false;
 
-    if (!isFlush && this.interval < 0.012 && (this.ransacTick++ & 1)) return false;
+    if (!drift && !isFlush && this.interval < 0.012 && (this.ransacTick++ & 1)) return false;
 
     const sparse = this.interval > 0.022;
-    const minHits = isFlush ? 3 : (sparse ? 4 : 5);
+    const minHits = drift ? DRIFT_MIN_HITS : (isFlush ? 3 : (sparse ? 4 : 5));
     const minSpan = isFlush ? 0.065 : policy.minSpan;
     const minPairDt = Math.max(0.06, 2.0 * this.interval);
     const maxPairDt = 0.46;
@@ -1564,11 +1600,14 @@ export class ShotTracker {
 
           if (preScore < policy.confirmScore - 10.8) continue;
 
-          const snapped = this.snapOrigin(fitChain, fit, currGray, minHits);
+          const snapped = this.snapOrigin(fitChain, fit, currGray, minHits, drift);
           if (!snapped) continue;
           const keptFirst = snapped.dropBefore > 0 ? chain[snapped.dropBefore] : first;
           if (chain.length - snapped.dropBefore < minHits || last.t - keptFirst.t < minSpan) continue;
           if (snapped.origin.s1 > 0.28) continue;
+          // A merged launch streak or a guessed origin is too ambiguous during a pan.
+          if (drift && (!snapped.verifiedStatic || !snapped.vanished || keptFirst.merged > 1 ||
+                        keptFirst.t - snapped.origin.t > 1.5 * this.interval)) continue;
           const totalRise = snapped.origin.y - last.y;
           if (totalRise < policy.minRiseFrac * scale) continue;
 
@@ -1650,6 +1689,7 @@ export class ShotTracker {
       }
     }
     this.frames = [];
+    this.driftFrames.length = 0;
     return true;
   }
 
@@ -2062,6 +2102,7 @@ export class ShotTracker {
     }
     this.phase = 'held';
     this.frames = [];
+    this.driftFrames.length = 0;
     return true;
   }
 
@@ -2233,6 +2274,24 @@ export class ShotTracker {
     }
   }
 
+  // Only try this when the stable window cannot supply even a 3-point fit.
+  // Align the neighboring frames to the middle one, keeping its coordinates
+  // unchanged for rendering. Never mix these candidates into the normal search.
+  searchDrift(prev, mid, next, tMid, t) {
+    const frames = this.driftFrames;
+    const before = this.borderShift(mid, prev);
+    const after = this.borderShift(mid, next);
+    if (before === null || after === null || (!before && !after)) {
+      frames.length = 0;
+      return;
+    }
+    const ref = this.findBg(tMid - 0.38, tMid - 0.14, tMid - 1.0);
+    const cands = this.extractCandidates(prev, mid, next, tMid, ref?.buf, before, after);
+    frames.push({ t: tMid, cands });
+    while (frames[0].t < tMid - 0.25) frames.shift();
+    if (frames.length >= DRIFT_MIN_HITS && cands.length) this.searchTrajectory(next, t, false, true);
+  }
+
   push(gray, t) {
     if (this.phase === 'held' || !Number.isFinite(t) || t <= this.last) return;
     if (gray.length !== this.n) throw new RangeError('Frame dimensions changed');
@@ -2324,6 +2383,7 @@ export class ShotTracker {
         const shakeChg = st1.chgFrac > this.policy.borderShakeFrac || st2.chgFrac > this.policy.borderShakeFrac;
 
         if (!flash3 && !shakeEdge && !shakeChg) {
+          this.driftFrames.length = 0;
           if (!Number.isFinite(this.stableSince)) this.stableSince = tMid;
           const refSnap = this.findBg(tMid - 0.38, tMid - 0.14, tMid - 1.0) ||
                           this.findBg(tMid - 0.18, tMid - 0.05, tMid - 1.0);
@@ -2348,6 +2408,11 @@ export class ShotTracker {
           this.lastUnstable = t;
           const cutoff = tMid - this.policy.windowSeconds;
           while (this.frames.length && this.frames[0].t < cutoff) this.frames.shift();
+          if (!isFlash && !flash3 && this.bgCount >= 5 && this.frames.length < 3) {
+            this.searchDrift(prev, mid, next, tMid, t);
+          } else {
+            this.driftFrames.length = 0;
+          }
         }
       }
     }
