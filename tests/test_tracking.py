@@ -40,11 +40,11 @@ class ShotTracerTests(unittest.TestCase):
             self.assertTrue(path.startswith("./"), path)
             target = STATIC / ("index.html" if path == "./" else path.removeprefix("./"))
             self.assertTrue(target.is_file(), f"missing precached asset: {path}")
-        for required in ("./", "./js/tracer.js", "./js/shotTracker.js", "./js/lumaGrabber.js", "./js/mp4Demux.js", "./js/webcodecsTracer.js", "./js/traceWorker.js", "./js/pwa.js", "./css/tracer.css", "./assets/sample-tee-bg.jpg"):
+        for required in ("./", "./js/tracer.js", "./js/clipRecorder.js", "./js/shotTracker.js", "./js/lumaGrabber.js", "./js/mp4Demux.js", "./js/webcodecsTracer.js", "./js/traceWorker.js", "./js/pwa.js", "./css/tracer.css", "./assets/sample-tee-bg.jpg"):
             self.assertIn(required, paths)
 
         root_rel = ("/review", "/static/", '"/css/', '"/js/', '"/icons/', '"/assets/', '"/manifest.webmanifest"', '"/sw.js"', '"/api/')
-        for rel in ("index.html", "css/tracer.css", "js/tracer.js", "js/lumaGrabber.js", "js/traceWorker.js", "js/pwa.js", "manifest.webmanifest", "sw.js"):
+        for rel in ("index.html", "css/tracer.css", "js/tracer.js", "js/clipRecorder.js", "js/lumaGrabber.js", "js/traceWorker.js", "js/pwa.js", "manifest.webmanifest", "sw.js"):
             body = (STATIC / rel).read_text(encoding="utf-8")
             for forbidden in root_rel:
                 self.assertNotIn(forbidden, body, f"{rel} contains {forbidden}")
@@ -178,6 +178,55 @@ class ShotTracerTests(unittest.TestCase):
                 ref = cv2.resize(img if cv_rot is None else cv2.rotate(img, cv_rot), (rw, rh), interpolation=cv2.INTER_AREA)
                 mae = float(np.mean(np.abs(got.astype(np.float32) - ref.astype(np.float32))))
                 self.assertLess(mae, 0.6, f"rot={rot} mae={mae}")
+
+    def test_clip_recorder_helpers(self) -> None:
+        source = (STATIC / "js/clipRecorder.js").read_text(encoding="utf-8").replace("export ", "")
+        with MiniRacer() as js:
+            js.eval(source)
+            self.assertEqual(js.eval("clipWindow([])"), None)
+            self.assertEqual(js.eval("clipWindow([{t: NaN}])"), None)
+            for hit in (0.0, 0.25, 1.5, 12.345):
+                win = json.loads(js.eval(f"JSON.stringify(clipWindow([{{t:{hit},x:.5,y:.8}}]))"))
+                self.assertAlmostEqual(win["hit"], hit, places=6)
+                self.assertAlmostEqual(win["start"], hit - 1.0, places=6)
+                self.assertAlmostEqual(win["end"], hit + 3.0, places=6)
+                self.assertAlmostEqual(win["duration"], 4.0, places=6)
+                self.assertAlmostEqual(win["end"] - win["start"], 4.0, places=6)
+
+            pts = "[{t:1.0,x:.5,y:.8},{t:2.0,x:.5,y:.3}]"
+            tail = "[{t:2.0,x:.5,y:.3},{t:3.5,x:.5,y:.6}]"
+            self.assertEqual(js.eval(f"tailFractionAt({pts}, {tail}, 1.5)"), 0)
+            mid = js.eval(f"tailFractionAt({pts}, {tail}, 2.525)")
+            self.assertAlmostEqual(mid, 0.875, places=6)
+            self.assertEqual(js.eval(f"tailFractionAt({pts}, {tail}, 4.0)"), 1)
+            self.assertEqual(js.eval(f"tailFractionAt({pts}, [], 3.0)"), 0)
+
+            for sw, sh, md, exp in (
+                (1080, 1920, 960, {"w": 540, "h": 960}),
+                (720, 1280, 720, {"w": 406, "h": 720}),
+                (431, 767, 960, {"w": 432, "h": 768}),
+                (1920, 1080, 960, {"w": 960, "h": 540}),
+            ):
+                dims = json.loads(js.eval(f"JSON.stringify(clipDimensions({sw}, {sh}, {md}))"))
+                self.assertEqual(dims["w"] % 2, 0)
+                self.assertEqual(dims["h"] % 2, 0)
+                self.assertLessEqual(max(dims["w"], dims["h"]), md)
+                self.assertEqual(dims, exp)
+
+            self.assertEqual(js.eval("baseVideoMime('video/mp4;codecs=avc1.42E01F')"), "video/mp4")
+            self.assertEqual(js.eval("baseVideoMime('video/webm;codecs=vp9')"), "video/webm")
+            self.assertEqual(js.eval("baseVideoMime('')"), "video/webm")
+            self.assertEqual(js.eval("clipExtension('video/mp4;codecs=avc1')"), "mp4")
+            self.assertEqual(js.eval("clipExtension('video/webm')"), "webm")
+            name = js.eval("clipFilename('video/mp4;codecs=avc1', new Date(2026, 11, 28, 9, 5, 3))")
+            self.assertEqual(name, "opengolf-shot-20261228-090503.mp4")
+
+            frames = "[{t:0.5,id:1},{t:0.8,id:2},{t:1.2,id:3}]"
+            self.assertEqual(js.eval("frameAt([], 1.0)"), None)
+            self.assertEqual(js.eval(f"frameAt({frames}, 0.0).id"), 1)
+            self.assertEqual(js.eval(f"frameAt({frames}, 0.8).id"), 2)
+            self.assertEqual(js.eval(f"frameAt({frames}, 1.19).id"), 2)
+            self.assertEqual(js.eval(f"frameAt({frames}, 5.0).id"), 3)
 
 
 if __name__ == "__main__":

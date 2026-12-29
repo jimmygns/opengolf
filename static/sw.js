@@ -1,6 +1,6 @@
 // Bump when the shell changes. A new worker waits for open windows to close
 // so an active client never mixes modules from two versions.
-const SHELL = "opengolf-shell-v19";
+const SHELL = "opengolf-shell-v20";
 const BASE = new URL("./", self.location.href);
 const BASE_PATH = BASE.pathname;
 const paths = new Set([
@@ -8,6 +8,7 @@ const paths = new Set([
   "./manifest.webmanifest",
   "./css/tracer.css",
   "./js/tracer.js",
+  "./js/clipRecorder.js",
   "./js/shotTracker.js",
   "./js/lumaGrabber.js",
   "./js/mp4Demux.js",
