@@ -64,7 +64,7 @@ export function clipExtension(mimeType) {
 export function clipFilename(mimeType, now = new Date()) {
   const pad = (n) => String(n).padStart(2, "0");
   const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-  return `opengolf-shot-${stamp}.${clipExtension(mimeType)}`;
+  return `opentracer-shot-${stamp}.${clipExtension(mimeType)}`;
 }
 
 // Return the latest buffered entry at or before vidT, clamping to ends for padding.

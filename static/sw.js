@@ -1,6 +1,6 @@
 // Bump when the shell changes. A new worker waits for open windows to close
 // so an active client never mixes modules from two versions.
-const SHELL = "opengolf-shell-v23";
+const SHELL = "opentracer-shell-v24";
 const BASE = new URL("./", self.location.href);
 const BASE_PATH = BASE.pathname;
 const paths = new Set([
@@ -30,7 +30,7 @@ self.addEventListener("install", (event) => {
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(caches.keys().then((names) => Promise.all(
-    names.filter((name) => name.startsWith("opengolf-shell-") && name !== SHELL)
+    names.filter((name) => (name.startsWith("opentracer-shell-") || name.startsWith("opengolf-shell-")) && name !== SHELL)
       .map((name) => caches.delete(name))
   )));
 });

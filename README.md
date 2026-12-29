@@ -1,4 +1,4 @@
-# OpenGolf Shot Tracer
+# OpenTracer — Golf Shot Tracer
 
 Standalone, offline-capable golf shot tracer PWA. Pick a swing video or open the live camera on your phone — a pure-JavaScript tracker detects the ball flight automatically and draws an orange trace with a physics-based continuation arc. No account, pose model, cloud upload, or start-point tap required.
 
@@ -34,8 +34,8 @@ Chrome on Android requires a secure context (`HTTPS` or `http://localhost`) to i
    adb reverse tcp:8012 tcp:8012
    ```
 
-4. In Chrome on your phone, open `http://localhost:8012` and tap **Install OpenGolf** (or `⋮` → **Add to home screen** → **Install**).
-5. Unplug USB-C and launch **OpenGolf** from your home screen. To pull future updates, plug back in, run `adb reverse tcp:8012 tcp:8012`, reload once, and reopen the app.
+4. In Chrome on your phone, open `http://localhost:8012` and tap **Install OpenTracer** (or `⋮` → **Add to home screen** → **Install**).
+5. Unplug USB-C and launch **OpenTracer** from your home screen. To pull future updates, plug back in, run `adb reverse tcp:8012 tcp:8012`, reload once, and reopen the app.
 
 ### Option 2: Deploy `static/` to any HTTPS host (including GitHub Pages)
 

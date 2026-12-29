@@ -53,6 +53,7 @@ class ShotTracerTests(unittest.TestCase):
         client = TestClient(app)
         root = client.get("/")
         self.assertEqual(root.status_code, 200)
+        self.assertIn("OpenTracer", root.text)
         self.assertIn("Shot Tracer", root.text)
         self.assertNotIn("/review", root.text)
 
@@ -152,6 +153,19 @@ class ShotTracerTests(unittest.TestCase):
                 js.eval(f"JSON.stringify(projectTrajectory({json.dumps(low_chunk)}, null, 432, 768, {{y: 0.45, conf: 0.9}}))"),
                 "[]",
             )
+            # Low-confidence downward horizon estimate is ignored rather than pulling landing into the ground.
+            tail_none = json.loads(js.eval(f"JSON.stringify(projectTrajectory({json.dumps(pts)}, null, 432, 768, null))"))
+            tail_noisy_dn = json.loads(js.eval(
+                f"JSON.stringify(projectTrajectory({json.dumps(pts)}, null, 432, 768, {{y: 0.58, conf: 0.25}}))"
+            ))
+            self.assertAlmostEqual(tail_none[-1]["y"], tail_noisy_dn[-1]["y"], places=6)
+            # Lateral frame exit clips cleanly to [0, 1] instead of dangling offscreen.
+            side_pts = [
+                {"t": i * 0.05, "x": 0.72 + 0.08 * i, "y": 0.78 - 0.12 * i + 0.015 * i * i}
+                for i in range(4)
+            ]
+            side_tail = json.loads(js.eval(f"JSON.stringify(projectTrajectory({json.dumps(side_pts)}, null, 432, 768))"))
+            self.assertTrue(all(0.0 <= p["x"] <= 1.0 for p in side_tail), side_tail[-1] if side_tail else None)
 
     def test_estimate_horizon_y(self) -> None:
         import numpy as np
@@ -280,7 +294,7 @@ class ShotTracerTests(unittest.TestCase):
             self.assertEqual(js.eval("clipExtension('video/mp4;codecs=avc1')"), "mp4")
             self.assertEqual(js.eval("clipExtension('video/webm')"), "webm")
             name = js.eval("clipFilename('video/mp4;codecs=avc1', new Date(2026, 11, 28, 9, 5, 3))")
-            self.assertEqual(name, "opengolf-shot-20261228-090503.mp4")
+            self.assertEqual(name, "opentracer-shot-20261228-090503.mp4")
 
             frames = "[{t:0.5,id:1},{t:0.8,id:2},{t:1.2,id:3}]"
             self.assertEqual(js.eval("frameAt([], 1.0)"), None)

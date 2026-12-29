@@ -2801,8 +2801,9 @@ export function projectTrajectory(points, model, w, h, horizon = null) {
     const diff = yh - yf;
     // Smooth Cauchy blend toward the measured turf horizon; slightly tighter
     // downward so foreground shadows/ponds do not push landing into the ground.
-    const sig = diff <= 0 ? 0.08 : 0.06;
-    const weight = clamp(horizon.conf, 0, 1) / (1 + (diff / sig) ** 2);
+    const c0 = clamp(horizon.conf, 0, 1);
+    const sig = diff <= 0 ? 0.14 : 0.10;
+    const weight = (diff > 0.025 && c0 < 0.35) ? 0 : c0 / (1 + (diff / sig) ** 2);
     yLand = (yf + weight * diff) * h;
   }
   // If the ball is already observed descending at or below yLand (e.g. a low or
@@ -2843,7 +2844,17 @@ export function projectTrajectory(points, model, w, h, horizon = null) {
     const px = rx + ox;
     const py = ry + oy + smoothDrop(s, extraG) * invZ;
     if (!Number.isFinite(px) || !Number.isFinite(py)) break;
-    if (py < -0.55 * h || px < -0.05 * w || px > 1.05 * w) break;
+    if (py < -0.55 * h) break;
+    if (px < 0 || px > w) {
+      const prevX = tail.at(-1).x * w;
+      const dx = px - prevX;
+      if (Math.abs(dx) > 1e-6) {
+        const edge = px < 0 ? 0 : w;
+        const frac = clamp((edge - prevX) / dx, 1e-4, 1);
+        tail.push({ t: tl + (n - 1 + frac) * step, x: edge / w, y: (prevY + frac * (py - prevY)) / h });
+      }
+      break;
+    }
     if (py < yLand) roseAbove = true;
     if (py > prevY) hasDescended = true;
     if (py >= yLand && py >= prevY && (roseAbove || (hasDescended && e > 0.15))) {

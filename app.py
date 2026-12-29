@@ -15,7 +15,7 @@ BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 MAX_VIDEO_BYTES = 180 * 1024 * 1024  # 180 MB
 
-app = FastAPI(title="OpenGolf Shot Tracer", version="0.1.0")
+app = FastAPI(title="OpenTracer · Golf Shot Tracer", version="0.1.0")
 
 
 @app.get("/sw.js", include_in_schema=False)

@@ -115,7 +115,7 @@ const trace = $("trace"), ink = trace.getContext("2d");
 const replay = $("replay"), replayInk = replay.getContext("2d");
 const timeline = $("timeline");
 const labels = {
-  title: ["Shot Tracer · OpenGolf", "击球轨迹 · OpenGolf"],
+  title: ["OpenTracer · Golf Shot Tracer", "OpenTracer · 高尔夫击球轨迹"],
   language: ["中文", "EN"],
   shot: ["Shot", "击球"], tracer: ["Tracer", "轨迹"],
   intro: ["Choose a swing video or open your camera. Hold steady—the shot line draws automatically after impact.", "选择挥杆视频或打开实时相机。保持画面稳定，击球后会自动画出球路。"],
@@ -153,7 +153,7 @@ const labels = {
   invalid: ["Can’t read this video. Try an H.264 MP4 clip under 30 seconds.", "无法读取此视频，请尝试 30 秒以内的 H.264 MP4 视频。"],
   tooLarge: ["Video is too large (max 180 MB). Trim it to a single swing.", "视频过大（上限 180 MB），请裁剪为单次挥杆。"],
   failed: ["Couldn’t read the video frames. Try another clip or reopen the camera.", "无法读取画面，请更换视频或重新打开相机。"],
-  home: ["OpenGolf — Home", "OpenGolf — 返回首页"],
+  home: ["OpenTracer — Home", "OpenTracer — 返回首页"],
   bufferingClip: ["Capturing 5s clip…", "正在录制 5 秒回放…"],
   recordingClip: ["Saving 5s clip…", "正在生成 5 秒回放…"],
   clipReady: ["5s replay", "5 秒回放"],
@@ -161,7 +161,7 @@ const labels = {
   recordUnsupported: ["Video export isn’t supported here", "当前浏览器不支持导出视频"],
   download: ["Download", "下载"],
   share: ["Share", "分享"],
-  shareTitle: ["OpenGolf Shot", "OpenGolf 击球轨迹"],
+  shareTitle: ["OpenTracer Shot", "OpenTracer 击球轨迹"],
   shareFailed: ["Couldn’t open the share sheet. Use Download instead.", "无法打开分享菜单，请改用下载。"],
 };
 let session = null, errorKey = null, zh = navigator.language.startsWith("zh");
@@ -608,7 +608,7 @@ function triggerClipDownload(clip) {
   if (!clip?.url) return;
   const link = document.createElement("a");
   link.href = clip.url;
-  link.download = clip.name || "opengolf-shot.mp4";
+  link.download = clip.name || "opentracer-shot.mp4";
   document.body.append(link);
   link.click();
   link.remove();
@@ -1572,7 +1572,7 @@ function openFile(file) {
       const points = Array.isArray(data.points) ? data.points : [];
       const info = `${data.engine || "server"} pts=${points.length} tail=${(data.tail || []).length} frames=${data.frames_read}${data.frames_decoded ? `/${data.frames_decoded}` : ""} ready=${data.saw_ready} mono=${data.monotonic_pts} ${data.elapsed_s}s ${data.debug ? JSON.stringify(data.debug) : ""}`;
       $("status").dataset.info = info;
-      console.info("[OpenGolf]", info);
+      console.info("[OpenTracer]", info);
       s.tracker = { points, phase: points.length ? "held" : "search" };
       s.tail = Array.isArray(data.tail) ? data.tail : [];
       s.tailFrac = 0;

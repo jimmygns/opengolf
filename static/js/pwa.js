@@ -7,7 +7,7 @@ let installed = Boolean(navigator.standalone);
 
 function renderInstall() {
   const zh = document.documentElement.lang.startsWith("zh");
-  const label = zh ? "安装 OpenGolf" : "Install OpenGolf";
+  const label = zh ? "安装 OpenTracer" : "Install OpenTracer";
   for (const button of buttons) {
     button.hidden = installed || standalone.matches;
     if (!button.querySelector("svg")) button.textContent = label;
@@ -61,6 +61,6 @@ renderInstall();
 
 if (window.isSecureContext && "serviceWorker" in navigator) {
   navigator.serviceWorker.register(new URL("../sw.js", import.meta.url), { updateViaCache: "none" }).catch((error) => {
-    console.warn("OpenGolf offline shell unavailable", error);
+    console.warn("OpenTracer offline shell unavailable", error);
   });
 }

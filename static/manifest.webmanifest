@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "OpenGolf Shot Tracer",
-  "short_name": "OpenGolf",
+  "name": "OpenTracer · Golf Shot Tracer",
+  "short_name": "OpenTracer",
   "description": "Trace a golf ball from a video or live camera, directly on your device.",
   "start_url": "./",
   "scope": "./",
