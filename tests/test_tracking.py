@@ -185,13 +185,16 @@ class ShotTracerTests(unittest.TestCase):
             js.eval(source)
             self.assertEqual(js.eval("clipWindow([])"), None)
             self.assertEqual(js.eval("clipWindow([{t: NaN}])"), None)
+            self.assertAlmostEqual(js.eval("CLIP_PRE"), 1.5, places=6)
+            self.assertAlmostEqual(js.eval("CLIP_POST"), 3.5, places=6)
+            self.assertAlmostEqual(js.eval("CLIP_DUR"), 5.0, places=6)
             for hit in (0.0, 0.25, 1.5, 12.345):
                 win = json.loads(js.eval(f"JSON.stringify(clipWindow([{{t:{hit},x:.5,y:.8}}]))"))
                 self.assertAlmostEqual(win["hit"], hit, places=6)
-                self.assertAlmostEqual(win["start"], hit - 1.0, places=6)
-                self.assertAlmostEqual(win["end"], hit + 3.0, places=6)
-                self.assertAlmostEqual(win["duration"], 4.0, places=6)
-                self.assertAlmostEqual(win["end"] - win["start"], 4.0, places=6)
+                self.assertAlmostEqual(win["start"], hit - 1.5, places=6)
+                self.assertAlmostEqual(win["end"], hit + 3.5, places=6)
+                self.assertAlmostEqual(win["duration"], 5.0, places=6)
+                self.assertAlmostEqual(win["end"] - win["start"], 5.0, places=6)
 
             pts = "[{t:1.0,x:.5,y:.8},{t:2.0,x:.5,y:.3}]"
             tail = "[{t:2.0,x:.5,y:.3},{t:3.5,x:.5,y:.6}]"

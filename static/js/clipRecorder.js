@@ -1,8 +1,8 @@
-// Strictly 4.00 s shot-replay window helpers, MediaRecorder wrapper, and
+// Strictly 5.00 s shot-replay window helpers, MediaRecorder wrapper, and
 // bounded JPEG rolling frame buffer for live camera capture.
 
-export const CLIP_PRE = 1.0;
-export const CLIP_POST = 3.0;
+export const CLIP_PRE = 1.5;
+export const CLIP_POST = 3.5;
 export const CLIP_DUR = CLIP_PRE + CLIP_POST;
 export const CLIP_FPS = 30;
 export const TAIL_REVEAL_SEC = 1.05;
@@ -18,9 +18,9 @@ const MIME_CANDIDATES = [
   "video/webm",
 ];
 
-// Return the strictly 4.00 s window [tHit - 1.0, tHit + 3.0] anchored on impact.
+// Return the strictly 5.00 s window [tHit - 1.5, tHit + 3.5] anchored on impact.
 // Start may be negative and end may exceed the source video duration; callers
-// pad by holding the first/last frame so every replay is strictly 4.00 s.
+// pad by holding the first/last frame so every replay is strictly 5.00 s.
 export function clipWindow(points) {
   if (!Array.isArray(points) || !points.length) return null;
   const hit = Number(points[0]?.t);
@@ -249,12 +249,14 @@ export function createCanvasRecorder(canvas, { fps = CLIP_FPS, bitrate = 3500000
 }
 
 // Memory-bounded rolling JPEG buffer for live camera replay (~25-35 KB/frame).
+// preLead includes confirmation latency headroom (windowSeconds + back-projection
+// + worker lag) so the full CLIP_PRE lead before impact stays buffered.
 export function createLiveFrameBuffer({
   maxDim = 720,
   quality = 0.82,
   fps = CLIP_FPS,
-  preLead = CLIP_PRE + 0.6,
-  maxFrames = 210,
+  preLead = CLIP_PRE + 1.5,
+  maxFrames = 220,
 } = {}) {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
@@ -274,8 +276,11 @@ export function createLiveFrameBuffer({
   };
 
   return {
-    push(video, t, keepFrom = null) {
+    push(video, t, keepFrom = null, keepUntil = null) {
       if (!Number.isFinite(t)) return;
+      // Once the post-impact target window is complete, stop pushing/trimming so
+      // long flights (up to maxDuration = 6 s) never evict the pre-impact lead.
+      if (keepUntil != null && Number.isFinite(keepUntil) && t > keepUntil) return;
       latestT = t;
       latestKeepFrom = keepFrom != null && Number.isFinite(keepFrom) ? keepFrom : null;
       if (busy || !ctx || !video || !video.videoWidth || !video.videoHeight || video.readyState < 2) return;

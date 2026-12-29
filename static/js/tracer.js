@@ -1,6 +1,7 @@
 import {
   CLIP_DUR,
   CLIP_FPS,
+  CLIP_POST,
   CLIP_PRE,
   canRecordCanvas,
   canShareVideoFile,
@@ -153,9 +154,9 @@ const labels = {
   tooLarge: ["Video is too large (max 180 MB). Trim it to a single swing.", "视频过大（上限 180 MB），请裁剪为单次挥杆。"],
   failed: ["Couldn’t read the video frames. Try another clip or reopen the camera.", "无法读取画面，请更换视频或重新打开相机。"],
   home: ["OpenGolf — Home", "OpenGolf — 返回首页"],
-  bufferingClip: ["Capturing 4s clip…", "正在录制 4 秒回放…"],
-  recordingClip: ["Saving 4s clip…", "正在生成 4 秒回放…"],
-  clipReady: ["4s replay", "4 秒回放"],
+  bufferingClip: ["Capturing 5s clip…", "正在录制 5 秒回放…"],
+  recordingClip: ["Saving 5s clip…", "正在生成 5 秒回放…"],
+  clipReady: ["5s replay", "5 秒回放"],
   clipPausedSave: ["Play from start to save", "从头播放即可保存"],
   recordUnsupported: ["Video export isn’t supported here", "当前浏览器不支持导出视频"],
   download: ["Download", "下载"],
@@ -276,11 +277,13 @@ function updateStatus(s) {
   } else {
     hintEl.textContent = s.blocked ? text("tap") : "";
   }
-  $("fileControls").hidden = !s.ready || live;
+  const showTransport = Boolean(s.ready && (!live || clip));
+  $("fileControls").hidden = !showTransport;
   $("liveControls").hidden = !s.ready || !live;
   if (live) {
     $("flip").hidden = Boolean(clip || s.liveClipTarget != null || s.singleCamera);
-  } else {
+  }
+  if (showTransport) {
     const action = clip
       ? (clip.playing ? "pause" : "play")
       : (atEnd(video) ? "replay" : video.paused ? "play" : "pause");
@@ -700,6 +703,8 @@ function renderClipAt(s, clip, outT, { forceBg = false } = {}) {
   const points = s.tracker?.points || [];
 
   if (clip.mode === "live") {
+    timeline.value = clampedOut;
+    $("elapsed").textContent = clock(clampedOut);
     const entry = frameAt(clip.frames, vidT);
     if (entry && entry !== clip.decodedEntry && entry !== clip.decodingEntry && typeof createImageBitmap === "function") {
       clip.decodingEntry = entry;
@@ -709,24 +714,36 @@ function renderClipAt(s, clip, outT, { forceBg = false } = {}) {
         clip.decodedBitmap?.close?.();
         clip.decodedBitmap = bmp;
         clip.decodedEntry = entry;
+        if (!clip.playing) renderClipAt(s, clip, clip.outT, { forceBg: true });
       }).catch(() => {
         if (clip.decodingEntry === entry) clip.decodingEntry = null;
       });
     }
-    if (clip.decodedBitmap) {
-      replayInk.drawImage(clip.decodedBitmap, 0, 0, clip.w, clip.h);
-    } else if (clip.hasBg) {
-      replayInk.drawImage(clip.bgCanvas, 0, 0);
-    } else {
-      replayInk.fillStyle = "#050d09";
-      replayInk.fillRect(0, 0, clip.w, clip.h);
-    }
     const tailFrac = tailFractionAt(points, s.tail, vidT);
-    const info = drawTraceOverlay(replayInk, points, s.tail, vidT, tailFrac, clip.w, clip.h, true);
-    $("gaps").hidden = !info.broken;
-    $("projected").hidden = !info.showTail;
+    let count = points.length;
+    while (count && points[count - 1].t > vidT + 0.0005) count--;
+    const tailKey = (s.tail?.length && count === points.length && tailFrac > 0) ? Math.round(tailFrac * 1000) : 0;
+    const recDue = Boolean(clip.recorder) && (clampedOut >= CLIP_DUR || (clampedOut - (clip.lastRecOutT ?? -1)) >= (1 / CLIP_FPS) - 0.002);
+    const changed = forceBg || clip.decodedEntry !== clip.lastDrawnEntry || count !== clip.lastDrawnCount || tailKey !== clip.lastDrawnTailKey;
+    if (changed || recDue) {
+      if (clip.decodedBitmap) {
+        replayInk.drawImage(clip.decodedBitmap, 0, 0, clip.w, clip.h);
+      } else if (clip.hasBg) {
+        replayInk.drawImage(clip.bgCanvas, 0, 0);
+      } else {
+        replayInk.fillStyle = "#050d09";
+        replayInk.fillRect(0, 0, clip.w, clip.h);
+      }
+      const info = drawTraceOverlay(replayInk, points, s.tail, vidT, tailFrac, clip.w, clip.h, true);
+      $("gaps").hidden = !info.broken;
+      $("projected").hidden = !info.showTail;
+      clip.lastDrawnEntry = clip.decodedEntry;
+      clip.lastDrawnCount = count;
+      clip.lastDrawnTailKey = tailKey;
+      if (clip.recorder) clip.lastRecOutT = clampedOut;
+    }
     const prevShown = s.shown;
-    s.shown = info.count;
+    s.shown = count;
     if (prevShown !== s.shown) updateStatus(s);
     return;
   }
@@ -873,6 +890,8 @@ async function startLivePassFrom(s, clip, startOutT, { record = false } = {}) {
   const passId = ++clip.passId;
   if (clip.raf != null) { cancelAnimationFrame(clip.raf); clip.raf = null; }
   if (record && !clip.blob && clip.state !== "unsupported") {
+    clip.rate = 1;
+    $("speed").textContent = "1×";
     clip.state = "recording";
     updateStatus(s);
   }
@@ -976,6 +995,7 @@ function beginFileClipReplay(s) {
 function beginLiveClipReplay(s) {
   if (session !== s || !s.live || s.clip) return;
   s.liveClipTarget = null;
+  s.liveSeq = nextLiveSeq++;
   clearTimeout(s.timer);
   cancelFrame(s);
   cancelTail(s);
@@ -995,6 +1015,12 @@ function beginLiveClipReplay(s) {
     bgCtx.drawImage(s.video, 0, 0, w, h);
     hasBg = true;
   }
+  timeline.min = 0;
+  timeline.max = CLIP_DUR;
+  timeline.value = 0;
+  $("elapsed").textContent = clock(0);
+  $("duration").textContent = clock(CLIP_DUR);
+  $("speed").textContent = "1×";
   s.frozen = true;
   s.shown = -1;
   s.shareError = false;
@@ -1006,6 +1032,7 @@ function beginLiveClipReplay(s) {
     recCanvas: replay, recCtx: replayInk,
     bgCanvas, bgCtx, hasBg,
     frames, decodedEntry: null, decodedBitmap: null, decodingEntry: null,
+    lastDrawnEntry: null, lastDrawnCount: -1, lastDrawnTailKey: -1,
     outT: 0, rate: 1, playing: true,
     state: canRecordCanvas() ? "recording" : "unsupported",
     finalizing: false, passId: 0, raf: null, stopTimer: null, recorder: null,
@@ -1068,7 +1095,10 @@ function rearm(s) {
   $("projected").hidden = true;
   ink.clearRect(0, 0, trace.width, trace.height);
   updateStatus(s);
-  if (s.live && s.ready) scheduleFrame(s);
+  if (s.live && s.ready) {
+    if (s.video.paused) s.video.play().catch(() => {});
+    scheduleFrame(s);
+  }
 }
 
 function sizeOverlay(w, h) {
@@ -1108,7 +1138,7 @@ function analyze(s, time) {
         worker.postMessage({ type: "liveInit", w: rw, h: rh });
         liveMessageHandler = (msg) => {
           if (msg.buf && session === s && msg.buf.byteLength === rw * rh) s.liveBuf = msg.buf;
-          if (session !== s || !s.live || msg.seq !== s.liveSeq) return;
+          if (session !== s || !s.live || msg.seq !== s.liveSeq || s.clip) return;
           s.workerBusy = false;
           if (msg.error || msg.ignored) return;
           const prevPhase = s.tracker?.phase;
@@ -1131,8 +1161,10 @@ function analyze(s, time) {
   if (s.live && !s.clip) {
     s.liveRing ??= createLiveFrameBuffer({ maxDim: 720, quality: 0.82, fps: CLIP_FPS });
     const firstT = s.tracker?.points?.[0]?.t;
-    const keepFrom = Number.isFinite(firstT) ? firstT - (CLIP_PRE + 0.15) : null;
-    s.liveRing.push(video, time, keepFrom);
+    const hasHit = Number.isFinite(firstT);
+    const keepFrom = hasHit ? firstT - (CLIP_PRE + 0.15) : null;
+    const keepUntil = hasHit ? firstT + (CLIP_POST + 0.15) : null;
+    s.liveRing.push(video, time, keepFrom, keepUntil);
     if (s.liveClipTarget != null && time >= s.liveClipTarget) {
       beginLiveClipReplay(s);
       return;
@@ -1639,7 +1671,7 @@ $("speed").onclick = () => {
   if (s.clip) {
     if (s.clip.state === "recording") return;
     s.clip.rate = s.clip.rate === 1 ? 0.25 : s.clip.rate * 2;
-    s.video.playbackRate = s.clip.rate;
+    if (s.clip.mode === "file") s.video.playbackRate = s.clip.rate;
     $("speed").textContent = `${s.clip.rate}×`;
     return;
   }
@@ -1649,16 +1681,20 @@ $("speed").onclick = () => {
 timeline.oninput = () => {
   const s = session;
   if (!s) return;
-  if (s.clip?.mode === "file") {
+  if (s.clip) {
     const clip = s.clip;
     pauseClip(s);
     const outT = Math.min(CLIP_DUR, Math.max(0, timeline.valueAsNumber));
     clip.outT = outT;
-    const dur = Number.isFinite(s.video.duration) && s.video.duration > 0 ? s.video.duration : 0;
-    const safeEnd = Math.max(0, dur - 0.015);
-    const vidT = clip.win.start + outT;
-    try { s.video.currentTime = Math.min(safeEnd, Math.max(0, vidT)); } catch { /* Ignore */ }
-    renderClipAt(s, clip, outT);
+    if (clip.mode === "file") {
+      const dur = Number.isFinite(s.video.duration) && s.video.duration > 0 ? s.video.duration : 0;
+      const safeEnd = Math.max(0, dur - 0.015);
+      const vidT = clip.win.start + outT;
+      try { s.video.currentTime = Math.min(safeEnd, Math.max(0, vidT)); } catch { /* Ignore */ }
+      renderClipAt(s, clip, outT);
+    } else {
+      renderClipAt(s, clip, outT, { forceBg: true });
+    }
     return;
   }
   const { video } = s;
@@ -1714,7 +1750,7 @@ document.addEventListener("keydown", (event) => {
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden || !session) return;
   if (session.clip) {
-    // Keep the recorded 4 s replay intact if the OS share sheet backgrounds the tab.
+    // Keep the recorded 5 s replay intact if the OS share sheet backgrounds the tab.
     if (session.clip.playing || session.clip.state === "recording") pauseClip(session);
   } else if (session.live) {
     closeSession();

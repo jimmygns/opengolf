@@ -139,6 +139,7 @@ main.active { height: 100dvh; max-height: none; padding-bottom: max(var(--edge),
 #clipNote[data-state="ready"] { color: #d6fbe5; }
 #clipNote[data-state="ready"]::before { content: ""; width: 7px; height: 7px; flex: none; border-radius: 50%; background: #52e092; }
 .controls { justify-content: center; padding: 14px clamp(12px, 3vw, 28px); gap: clamp(6px, 2vw, 18px); font-size: .84rem; font-variant-numeric: tabular-nums; }
+#fileControls:not([hidden]) + #liveControls { padding-top: 0; }
 .controls button { min-height: 44px; font-size: .9rem; padding-inline: 16px; }
 #play { width: 44px; flex: none; padding: 0; }
 #speed { min-width: 54px; padding: 0; background: #ffffff12; border-radius: 12px; }
