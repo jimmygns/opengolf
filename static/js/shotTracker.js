@@ -857,17 +857,19 @@ export class ShotTracker {
   // Backward-ray search from the first inlier into buffered pre-launch frames to
   // snap the exact ball origin (compact stationary extremum that vanished inside
   // a quiet ground surround).
-  snapOrigin(chain, fit, currGray, minKeep = 4, drift = false) {
+  snapOrigin(chain, fit, currGray, minKeep = 4, { drift = false, crossing = false } = {}) {
     const { w, h, scale } = this;
     const p1 = chain[0];
     const vMag = hypot(fit.vx, fit.vy);
     if (vMag < 1e-3 || fit.vy >= 0) return null;
     const ux = fit.vx / vMag, uy = fit.vy / vMag;
 
-    const preSnap = this.findBg(p1.t - 0.24, p1.t - 0.08, p1.t - 0.90) ||
+    // For a weak launch, use nearby pre-impact snapshots: even small drift
+    // moves a narrow highlight off the original sampling grid.
+    const preSnap = this.findBg(p1.t - (crossing ? 0.10 : 0.24), p1.t - 0.08, p1.t - 0.90) ||
                     this.findBg(p1.t - 0.14, p1.t - 0.02, p1.t - 0.90);
     const pre2Snap = preSnap
-      ? this.findBg(preSnap.t - 0.14, preSnap.t - 0.05, p1.t - 1.15)
+      ? this.findBg(preSnap.t - (crossing ? 0.10 : 0.14), preSnap.t - 0.05, p1.t - 1.15)
       : null;
 
     const minY = 0.51 * h;
@@ -892,8 +894,8 @@ export class ShotTracker {
       const pre2 = pre2Snap ? pre2Snap.buf : null;
       const post = currGray;
       const px = -uy, py = ux;
-      const stepD = scale < 260 ? 2 : 3;
-      const stepS = 2;
+      const stepD = crossing ? 1 : (scale < 260 ? 2 : 3);
+      const stepS = crossing ? 1 : 2;
       const pad = rOut + 2;
       const rOff = this._ringOff;
       const rw = rRing * w;
@@ -907,7 +909,7 @@ export class ShotTracker {
       for (let d = minD; d <= maxD; d += stepD) {
         const dPos = d > 0 ? d : 0;
         const s1 = dPos / (vMag + k1 * dPos);
-        if (s1 > (drift ? 1.5 * this.interval : 0.36)) break;
+        if (s1 > (drift || crossing ? 1.5 * this.interval : 0.36)) break;
         const zInv = vMag / (vMag + k1 * dPos);
         const k0 = k1 / zInv;
         if (k0 > 55) break;
@@ -1081,6 +1083,30 @@ export class ShotTracker {
     };
   }
 
+  // At low frame rates a ball can disappear in the grass and reappear with
+  // reversed contrast over trees or sky. Require two observations on each
+  // side of the gap, then independently verify a stationary ball left the tee.
+  recoverCrossing(chain, fitChain, fit, gray) {
+    let crossing = false;
+    for (let i = 1; i < chain.length; i++) {
+      const a = chain[i - 1], b = chain[i];
+      const gap = b.t - a.t;
+      if (gap > this.policy.maxGap) return null;
+      if (i < 2 || i > chain.length - 2 || gap < 1.65 * this.interval) continue;
+      // The light/dark reversal must agree with the change in the surroundings.
+      const change = (a.ringBg - b.ringBg) * b.pol;
+      if (a.hasBg && b.hasBg && a.pol !== b.pol && change >= 32) crossing = true;
+    }
+    if (!crossing) return null;
+    const snap = this.snapOrigin(fitChain, fit, gray, fitChain.length, { crossing: true });
+    if (!snap?.verifiedStatic || !snap.vanished || snap.rimContrast < 7 ||
+        snap.origin.ctrVan < 22 || chain[0].t - snap.origin.t > 1.5 * this.interval) return null;
+    const { vx, vy, k } = snap.model;
+    if (k < 2 || k > 32 || -vy < this.policy.minLaunchVy * this.scale ||
+        hypot(vx, vy) < this.policy.minLaunchSpeed * this.scale || snap.rms > 0.007 * this.scale) return null;
+    return snap;
+  }
+
   // Pair/triplet-seeded perspective-deceleration RANSAC over the rolling window.
   searchTrajectory(currGray, tNow, isFlush = false, drift = false) {
     const { scale, h, policy } = this;
@@ -1115,7 +1141,7 @@ export class ShotTracker {
       const cc = newest.cands[k];
       if (cc.ringFill <= 0.56 && cc.isoFg <= maxCIso && (!cc.hasBg || cc.bgDiff >= 0)) cList.push(cc);
     }
-    let bestHyp = null;
+    let bestHyp = null, recovered = null;
     const seen = this._seen;
     seen.clear();
     const nearRay = this._nearRay;
@@ -1561,6 +1587,14 @@ export class ShotTracker {
 
           const expectedFrames = Math.max(chain.length, Math.round(span / Math.max(0.008, this.interval)) + 1);
           const density = chain.length / expectedFrames;
+          if (!bestHyp && sparse && !isFlush && !drift && chain.length >= 5 && density >= 0.5 &&
+              span >= 0.20 && rise >= 0.25 * scale && normRms < 0.006 && perpRms < 0.003 &&
+              medUpperIso === 0 && sumSnr >= 14 * chain.length && first.area <= 32 && last.area <= 16) {
+            const snap = this.recoverCrossing(chain, fitChain, fit, currGray);
+            if (snap && (!recovered || snap.rms < recovered.snapped.rms)) {
+              recovered = { chain: chain.slice(), snapped: snap };
+            }
+          }
           if (density < policy.minDensity) continue;
 
           const growRatio = (last.area + 4) / (first.area + 4);
@@ -1600,7 +1634,7 @@ export class ShotTracker {
 
           if (preScore < policy.confirmScore - 10.8) continue;
 
-          const snapped = this.snapOrigin(fitChain, fit, currGray, minHits, drift);
+          const snapped = this.snapOrigin(fitChain, fit, currGray, minHits, { drift });
           if (!snapped) continue;
           const keptFirst = snapped.dropBefore > 0 ? chain[snapped.dropBefore] : first;
           if (chain.length - snapped.dropBefore < minHits || last.t - keptFirst.t < minSpan) continue;
@@ -1644,6 +1678,8 @@ export class ShotTracker {
       }
     }
 
+    // A conventional match always takes priority over a gap recovery.
+    bestHyp ??= recovered;
     if (!bestHyp) return false;
 
     const { chain: bestChain, snapped } = bestHyp;

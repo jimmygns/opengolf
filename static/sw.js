@@ -1,6 +1,6 @@
 // Bump when the shell changes. A new worker waits for open windows to close
 // so an active client never mixes modules from two versions.
-const SHELL = "opentracer-shell-v25";
+const SHELL = "opentracer-shell-v26";
 const BASE = new URL("./", self.location.href);
 const BASE_PATH = BASE.pathname;
 const paths = new Set([

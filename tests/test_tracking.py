@@ -85,6 +85,57 @@ class ShotTracerTests(unittest.TestCase):
                     cost, msg = bt.score(clip, res)
                     self.assertLess(cost, 50, f"{clip.name}: {msg} (cost={cost})")
 
+    def test_low_rate_ball_crossing_a_tree_line(self) -> None:
+        import numpy as np
+
+        # The ball disappears against grass for three frames, then changes
+        # from dark to bright over trees and back to dark against the sky.
+        w, h = 288, 512
+        tee = (155, 400)
+        background = np.full((h, w), 165, np.uint8)
+        background[:284] = 52
+        background[:251] = 218
+        times = np.arange(32) / 20
+        impact = 0.57
+
+        def scene(slope, control):
+            frames = []
+            marks = {}
+            for i, t in enumerate(times):
+                frame = background.copy()
+                if t < impact or control == 'ball stays':
+                    cv2.circle(frame, tee, 2, 238, -1)
+                if i in (12, 13, 17, 18, 19, 20) and control != 'no flight':
+                    dt = t - impact
+                    rise = 200 * 9 * dt / (1 + 9 * dt)
+                    x, y = round(tee[0] + slope * rise), round(tee[1] - rise)
+                    if control == 'unrelated dot' and i >= 17:
+                        x += 16
+                    shade = 198 if y < 251 else (74 if y < 284 else 149)
+                    cv2.circle(frame, (x, y), 1, shade, -1)
+                    marks[i] = ((x + .5) / w, (y + .5) / h)
+                frames.append(frame)
+            return bt.Clip('crossing', np.stack(frames), times, 11, marks)
+
+        with MiniRacer() as js:
+            js.eval((STATIC / 'js/shotTracker.js').read_text().replace('export ', ''))
+            for slope in (-.2, 0, .2):
+                for control in ('shot', 'ball stays', 'no flight', 'unrelated dot'):
+                    with self.subTest(slope=slope, control=control):
+                        clip = scene(slope, control)
+                        points = bt.replay(js, clip, {})['points']
+                        if control != 'shot':
+                            self.assertEqual(points, [])
+                            continue
+                        self.assertEqual(len(points), 1 + len(clip.marks))
+                        self.assertAlmostEqual(points[0]['t'], impact, delta=.02)
+                        self.assertAlmostEqual(points[0]['x'] * w, tee[0] + .5, delta=1)
+                        self.assertAlmostEqual(points[0]['y'] * h, tee[1] + .5, delta=1)
+                        for p, (i, (x, y)) in zip(points[1:], clip.marks.items()):
+                            self.assertAlmostEqual(p['t'], times[i])
+                            self.assertLess(math.hypot((p['x'] - x) * w, (p['y'] - y) * h), 2)
+                            self.assertEqual(p['gap'], i == 17)
+
     def test_project_trajectory_contracts(self) -> None:
         source = (STATIC / "js/shotTracker.js").read_text(encoding="utf-8").replace("export ", "")
         with MiniRacer() as js:
