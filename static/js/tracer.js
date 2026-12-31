@@ -160,6 +160,11 @@ const labels = {
   clipPausedSave: ["Play from start to save", "从头播放即可保存"],
   recordUnsupported: ["Video export isn’t supported here", "当前浏览器不支持导出视频"],
   download: ["Download", "下载"],
+  shareApp: ["Share app", "分享应用"],
+  shareAppTitle: ["Share OpenTracer", "分享 OpenTracer"],
+  copyLink: ["Copy link", "复制链接"],
+  linkCopied: ["Link copied", "链接已复制"],
+  copyManually: ["Select the link above and copy it manually.", "请选择上方的链接并手动复制。"],
   share: ["Share", "分享"],
   shareTitle: ["OpenTracer Shot", "OpenTracer 击球轨迹"],
   shareFailed: ["Couldn’t open the share sheet. Use Download instead.", "无法打开分享菜单，请改用下载。"],
@@ -174,6 +179,8 @@ function translate() {
   document.title = text("title");
   for (const el of document.querySelectorAll("[data-text]")) el.textContent = text(el.dataset.text);
   $("home").setAttribute("aria-label", text("home"));
+  $("shareApp").setAttribute("aria-label", text("shareApp"));
+  $("shareApp").title = text("shareApp");
   timeline.setAttribute("aria-label", text("timeline"));
   $("speed").title = text("speed");
   if (errorKey) $("error").textContent = text(errorKey);
@@ -1740,6 +1747,35 @@ $("download").onclick = () => {
     triggerClipDownload(clip);
   } else if (clip.state === "idle") {
     restartClipRecording(s, { download: true });
+  }
+};
+// Share the public app, never a local preview address, query string or clip URL.
+const appLink = $("appLink");
+const appLinkDialog = $("appLinkDialog");
+appLink.value = document.querySelector('link[rel="canonical"]').href;
+appLink.onclick = () => appLink.select();
+appLinkDialog.addEventListener("keydown", (event) => event.stopPropagation());
+$("shareApp").onclick = async () => {
+  const data = { title: document.title, url: appLink.value };
+  try {
+    if (navigator.share && (!navigator.canShare || navigator.canShare(data))) {
+      await navigator.share(data);
+      return;
+    }
+  } catch (error) {
+    if (error.name === "AbortError" || error.name === "InvalidStateError") return;
+  }
+  $("appLinkStatus").textContent = "";
+  appLinkDialog.showModal();
+};
+$("copyAppLink").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(appLink.value);
+    $("appLinkStatus").textContent = text("linkCopied");
+  } catch {
+    appLink.focus();
+    appLink.select();
+    $("appLinkStatus").textContent = text("copyManually");
   }
 };
 $("share").onclick = () => {

@@ -8,6 +8,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="OpenTracer" />
     <title>OpenTracer · Golf Shot Tracer</title>
+    <link rel="canonical" href="https://jimmygns.github.io/opengolf/" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/golf-192.png" />
     <link rel="apple-touch-icon" href="./icons/golf-180.png" />
@@ -19,6 +20,12 @@
     <main>
       <header>
         <a id="home" class="brand" href="./" aria-label="OpenTracer — Home"><img src="./icons/golf-180.png" width="38" height="38" alt="" />OpenTracer</a>
+        <button id="shareApp" type="button" aria-label="Share app" title="Share app">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 15V3m-4 4 4-4 4 4M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" />
+          </svg>
+          <span data-text="shareApp">Share app</span>
+        </button>
         <button id="lang" data-text="language">中文</button>
       </header>
 
@@ -105,6 +112,17 @@
     </main>
 
     <div id="drop" data-text="dropNow" hidden>Drop video to trace</div>
+    <dialog id="appLinkDialog" aria-labelledby="appLinkTitle">
+      <form method="dialog">
+        <div>
+          <h2 id="appLinkTitle" data-text="shareAppTitle">Share OpenTracer</h2>
+          <button data-text="close">Close</button>
+        </div>
+        <input id="appLink" type="url" readonly aria-labelledby="appLinkTitle" dir="ltr" />
+        <button id="copyAppLink" class="primary" type="button" data-text="copyLink">Copy link</button>
+        <p id="appLinkStatus" role="status"></p>
+      </form>
+    </dialog>
     <dialog id="installHelp" aria-labelledby="installTitle">
       <form method="dialog">
         <div><h2 id="installTitle">Install OpenTracer</h2><button id="installClose" aria-label="Close">×</button></div>
